@@ -1,6 +1,6 @@
 {
   "name": "splash-monitor-agent",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Splash Monitor local agent: reads home miners (read-only) and reports to Splash Monitor",
   "license": "MIT",
   "private": true,

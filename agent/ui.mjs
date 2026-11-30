@@ -130,19 +130,29 @@ ${tokenSection}
     'content-type': type,
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
-    'referrer-policy': 'no-referrer',
+    // same-origin, not no-referrer: with no-referrer browsers send "Origin: null" on the page's own form posts
+    'referrer-policy': 'same-origin',
     'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'",
   });
   const send = (res, code, type, body) => { res.writeHead(code, headers(type)); res.end(body); };
   const redirect = (res, key) => { res.writeHead(303, { location: `/?m=${key}`, 'cache-control': 'no-store' }); res.end(); };
 
-  /** Same-origin POSTs only: Origin (when sent) must match Host; Sec-Fetch-Site (when sent) must not be cross-site. */
+  /**
+   * Same-origin POSTs only (on top of the form token). Sec-Fetch-Site (when sent) must not be cross-site. Origin (when
+   * sent) must match Host, or X-Forwarded-Host from a proxy in front (Umbrel's app gateway keeps Host; older proxies may
+   * not). "Origin: null" (opaque origins, or older pages served with no-referrer) passes only with Sec-Fetch-Site:
+   * same-origin.
+   */
   function sameOrigin(req) {
     const site = req.headers['sec-fetch-site'];
     if (site && site !== 'same-origin' && site !== 'none') return false;
     const origin = req.headers.origin;
     if (!origin) return true;
-    try { return new URL(origin).host === req.headers.host; } catch { return false; }
+    if (origin === 'null') return site === 'same-origin';
+    let host;
+    try { host = new URL(origin).host; } catch { return false; }
+    const fwd = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+    return host === req.headers.host || (!!fwd && host === fwd);
   }
 
   return http.createServer((req, res) => {

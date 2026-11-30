@@ -13,7 +13,7 @@ import { identifyVendor, normalizeCgminer, guessIdentity, macOf, VENDORS } from 
 import { checkinFor } from './sanity.mjs';
 import { scrubSample } from './scrub.mjs';
 
-export const AGENT_VERSION = '1.4.0';
+export const AGENT_VERSION = '1.4.1';
 export const SCAN_CONCURRENCY = 32;
 export const RESCAN_MIN_MS = 5 * 60 * 1000;
 export const MAX_SAMPLE_BYTES = 100 * 1024; // matches the server's limit
