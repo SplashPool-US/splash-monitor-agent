@@ -1,0 +1,21 @@
+# Splash Monitor agent. Put your token in agent.env next to this file (chmod 600), then: docker compose up -d
+services:
+  splash-monitor-agent:
+    image: ghcr.io/bryceeshelman-beep/splash-monitor-agent:1.3.0
+    container_name: splash-monitor-agent
+    restart: unless-stopped
+    # Required: the agent must see your home network to find miners. With the default bridge network it only
+    # sees Docker's own network (the dashboard then shows an error). Alternative: set AGENT_SUBNETS in agent.env.
+    network_mode: host
+    env_file: agent.env
+    volumes:
+      - splash-monitor-agent:/data
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+
+volumes:
+  splash-monitor-agent:

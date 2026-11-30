@@ -1,0 +1,71 @@
+# Splash Monitor agent in Docker
+
+The agent reads the miners on your home network and reports to
+[Splash Monitor](https://monitor.splashpool.us). It is **read-only**: it never logs in to a miner,
+never changes settings, never restarts or updates anything. Details: [agent/README.md](../../agent/README.md).
+
+Image: `ghcr.io/bryceeshelman-beep/splash-monitor-agent` (linux/amd64, linux/arm64, linux/arm/v7).
+It runs as the unprivileged `node` user (uid 1000), needs no extra capabilities, and works with a
+read-only root filesystem. Its only state is one small volume at `/data`.
+
+## Docker Compose
+
+1. Create a token on https://monitor.splashpool.us/setup.
+2. In an empty folder, save [`docker-compose.yml`](docker-compose.yml) and create `agent.env`:
+
+   ```sh
+   printf 'AGENT_TOKEN=%s\n' 'smagent_...your token...' > agent.env
+   chmod 600 agent.env
+   docker compose up -d
+   docker compose logs -f
+   ```
+
+   Within a minute the Setup page turns green.
+
+## docker run
+
+```sh
+docker volume create splash-monitor-agent
+docker run -d --name splash-monitor-agent --restart unless-stopped \
+  --network host --env-file agent.env \
+  -v splash-monitor-agent:/data --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  ghcr.io/bryceeshelman-beep/splash-monitor-agent:1.3.0
+```
+
+## Why host networking (`network_mode: host` / `--network host`)
+
+The agent finds miners by looking at the network it is on. In Docker's default bridge network the
+container only sees Docker's own network (172.17.x.x), not your home network, so it would find nothing.
+When that happens the agent says so in its log and the dashboard shows
+"Your agent can't see your home network".
+
+If you can't use host networking (for example Docker Desktop on macOS or Windows), tell the agent
+which network to scan instead. Containers can still reach your LAN through Docker's NAT:
+
+```sh
+AGENT_SUBNETS=192.168.1.0/24   # in agent.env; use your own network
+```
+
+## Settings (agent.env)
+
+| Variable | Default | |
+|---|---|---|
+| `AGENT_TOKEN` | (required) | from the Setup page |
+| `AGENT_SUBNETS` | auto | comma-separated private networks, /22 to /32 |
+| `AGENT_POLL_SECONDS` | 60 | how often to read the miners (min 30) |
+| `AGENT_SCAN_MINUTES` | 30 | how often to look for new miners (min 5) |
+| `AGENT_URL` | https://monitor.splashpool.us | |
+
+## Updating and removing
+
+```sh
+docker compose pull && docker compose up -d     # update
+docker compose down -v                          # remove, including the /data volume
+```
+
+Removing the volume gives the agent a new secret, so your miners would show up as new devices:
+remove the old ones on the dashboard, or keep the volume.
+
+## Health
+
+`docker ps` shows `healthy` once the agent has reported successfully in the last 10 minutes.

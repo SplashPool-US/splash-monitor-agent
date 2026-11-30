@@ -1,0 +1,95 @@
+// Entry point: node agent/index.mjs
+// Env: AGENT_TOKEN (required unless AGENT_TOKEN_FILE is set), AGENT_URL (default http://localhost:3360),
+// AGENT_SUBNETS (optional, e.g. 192.168.1.0/24), AGENT_STATE_DIR (default ./data/agent),
+// AGENT_POLL_SECONDS (60), AGENT_SCAN_MINUTES (30).
+// AGENT_TOKEN_FILE: read the token from this file (written by the settings page, agent/ui.mjs) instead.
+// Then the agent waits until the file has a token, and picks up a new one without a restart.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createAgent, AGENT_VERSION } from './agent.mjs';
+import { ALLOWED_COMMANDS } from './cgminer.mjs';
+import { loadToken, writeStatus } from './statefile.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
+const tokenFile = (process.env.AGENT_TOKEN_FILE || '').trim();
+const readToken = () => loadToken({ envToken: process.env.AGENT_TOKEN, file: tokenFile });
+if (!readToken().token && !tokenFile) {
+  log('AGENT_TOKEN is not set. Create one on the dashboard ("Add a local agent") and put it in the env file.');
+  process.exit(2);
+}
+const stateDir = process.env.AGENT_STATE_DIR || path.join(root, 'data', 'agent');
+fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+const secretFile = path.join(stateDir, 'secret');
+if (!fs.existsSync(secretFile)) fs.writeFileSync(secretFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
+const secret = fs.readFileSync(secretFile, 'utf8').trim();
+const heartbeatFile = path.join(stateDir, 'heartbeat'); // read by agent/healthcheck.mjs (container HEALTHCHECK)
+const beat = () => { try { fs.writeFileSync(heartbeatFile, String(Date.now()), { mode: 0o600 }); } catch { /* read-only state dir: no healthcheck */ } };
+
+const MIN_INTERVAL_MS = 10_000; // the server refuses posts closer together than this
+const TOKEN_CHECK_MS = 5_000;   // with a token file: how often to look for a new or changed token
+const pollMs = Math.max(30, Number(process.env.AGENT_POLL_SECONDS || 60)) * 1000;
+const url = process.env.AGENT_URL || 'http://localhost:3360';
+const newAgent = (token) => createAgent({
+  secret,
+  token,
+  url,
+  subnets: process.env.AGENT_SUBNETS || '',
+  scanEveryMs: Math.max(5, Number(process.env.AGENT_SCAN_MINUTES || 30)) * 60 * 1000,
+  log,
+});
+
+log(`agent ${AGENT_VERSION} start: every ${pollMs / 1000}s, read-only (HTTP GET of fixed paths; CGMiner API port 4028: ${ALLOWED_COMMANDS.join(', ')})`);
+let agent = null;
+let agentToken = null;
+let tokenSource = null;
+let lastPost = null;
+let nextCycleAt = 0;
+let lastWaitStatusAt = 0;
+let waitingLogged = false;
+let stopping = false;
+let timer = null;
+
+const status = (extra = {}) => writeStatus(stateDir, {
+  version: AGENT_VERSION, url, tokenSource, waitingForToken: !agent, lastPost, ...(agent ? agent.state() : {}), ...extra,
+});
+
+async function tick() {
+  let next = tokenFile ? TOKEN_CHECK_MS : pollMs;
+  try {
+    const t = readToken();
+    if (!t.token) {
+      const changed = agent || !waitingLogged;
+      if (changed) log(`waiting for a token: paste it on the agent's settings page (${tokenFile})`);
+      agent = null; agentToken = null; tokenSource = null; lastPost = null; waitingLogged = true;
+      if (changed || Date.now() - lastWaitStatusAt >= 60_000) { status(); lastWaitStatusAt = Date.now(); } // spare SD cards
+    } else if (t.token !== agentToken || Date.now() >= nextCycleAt) {
+      if (t.token !== agentToken) {
+        if (agentToken) log('token changed: starting over with the new one');
+        agent = newAgent(t.token); agentToken = t.token; tokenSource = t.source; lastPost = null; waitingLogged = false;
+      }
+      nextCycleAt = Date.now() + pollMs;
+      const r = await agent.cycle();
+      lastPost = { at: Date.now(), ok: !!r.ok, status: r.status ?? null, error: r.error ?? null };
+      if (r.ok) beat();
+      status();
+      if (r.ok && r.scanRequested && !r.scanned) {
+        // The dashboard asked for a scan: do it now and post again (respecting the server's minimum interval).
+        await new Promise((res) => setTimeout(res, MIN_INTERVAL_MS + 500));
+        if (!stopping) {
+          const r2 = await agent.cycle({ forceScan: true });
+          lastPost = { at: Date.now(), ok: !!r2.ok, status: r2.status ?? null, error: r2.error ?? null };
+          if (r2.ok) beat();
+          status();
+        }
+      }
+    }
+  } catch (e) {
+    log(`cycle error: ${e?.stack || e}`);
+  }
+  if (!stopping) timer = setTimeout(tick, next);
+}
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stopping = true; clearTimeout(timer); log('agent stop'); process.exit(0); });
+tick();

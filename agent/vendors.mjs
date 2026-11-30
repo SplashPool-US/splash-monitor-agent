@@ -1,0 +1,238 @@
+// CGMiner-API (port 4028) miners: vendor detection from the `version` reply and per-vendor
+// field maps into the same reading the AxeOS and Hammer readers produce. Detection order and
+// field names follow the open-source pyasic project (Apache-2.0) as a reference; no code is
+// copied. Pure; no dependencies.
+
+/**
+ * Which allowlisted commands each vendor is read with (and Goldshell's one login-free HTTP
+ * path, GET /mcb/status, for the model and firmware). `verified`: field map checked against a
+ * real device; the others come from reference data only.
+ */
+export const VENDORS = Object.freeze({
+  goldshell: { name: 'Goldshell', commands: ['summary', 'devs', 'stats', 'pools'], verified: true },
+  antminer: { name: 'Antminer (stock)', commands: ['version', 'summary', 'stats', 'pools'], verified: false },
+  braiins: { name: 'Braiins OS', commands: ['version', 'summary', 'devs', 'pools', 'devdetails', 'temps', 'fans'], verified: false },
+  avalon: { name: 'Avalon', commands: ['version', 'summary', 'estats', 'devs', 'pools'], verified: false },
+  whatsminer: { name: 'Whatsminer', commands: ['version', 'summary', 'devs', 'pools', 'devdetails'], verified: false },
+  luxos: { name: 'LuxOS', commands: ['version', 'summary', 'stats', 'pools', 'temps', 'fans'], verified: false },
+  vnish: { name: 'Vnish', commands: ['version', 'summary', 'stats', 'pools'], verified: false },
+});
+
+/** Vendor from the `version` reply (any JSON object), or null if not recognised. */
+export function identifyVendor(versionReply) {
+  if (!versionReply || typeof versionReply !== 'object') return null;
+  const u = JSON.stringify(versionReply).toUpperCase();
+  if (u.includes('BOSMINER') || u.includes('BOSER')) return 'braiins';
+  if (u.includes('BTMINER') || u.includes('BITMICRO')) return 'whatsminer';
+  if (u.includes('LUXMINER')) return 'luxos';
+  if (u.includes('VNISH')) return 'vnish';
+  if (u.includes('ANTMINER') || u.includes('"BMMINER"')) return 'antminer';
+  if (u.includes('INTMINER') || u.includes('BFGMINER') || u.includes('INTCHAINS_QOMO') || u.includes('KDAMINER')) return 'goldshell';
+  if (u.includes('AVALON')) return 'avalon';
+  return null;
+}
+
+// ---- helpers ----
+const num = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string' && /^\s*-?\d+(\.\d+)?(e[+-]?\d+)?\s*%?\s*$/i.test(v)) return Number(v.replace('%', ''));
+  return null;
+};
+const pos = (v) => (num(v) != null && num(v) >= 0 ? num(v) : null);
+const str = (v, max = 64) => (typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, max) : null);
+const temp = (v) => (num(v) != null && num(v) > 0 && num(v) < 250 ? num(v) : null); // 0 / -273 mean "no sensor"
+const arr = (reply, key) => (reply && Array.isArray(reply[key]) ? reply[key].filter((x) => x && typeof x === 'object') : []);
+const maxOf = (xs) => { const v = xs.filter((x) => x != null); return v.length ? Math.max(...v) : null; };
+const dashList = (v) => String(v ?? '').split('-').map(temp);
+const cleanModel = (m) => (m ? m.split(' (')[0].trim() : null);
+
+/** Avalon "MM ID0" text: "Key[value] Key2[v1 v2]" → {Key: 'value', ...}. */
+export function parseAvalonMM(s) {
+  const out = {};
+  if (typeof s !== 'string') return out;
+  for (const m of s.matchAll(/(\w+)\[([^\]]*)\]/g)) out[m[1]] = m[2].trim();
+  return out;
+}
+const lastNum = (s) => { const p = String(s ?? '').trim().split(/\s+/).map(num).filter((x) => x != null); return p.length ? p[p.length - 1] : null; };
+
+/** Pools from a POOLS reply, by priority: [{slot, host, port, proto, user, key}] plus which one is active. */
+function poolsOf(reply) {
+  const list = arr(reply, 'POOLS').map((p) => ({ ...p, prio: num(p.Priority) ?? num(p.POOL) ?? 0 })).sort((a, b) => a.prio - b.prio);
+  const parsed = list.map((p) => {
+    const url = String(p.URL ?? '');
+    const m = /^([a-z0-9+.-]+):\/\/([^/:?#\s]+)(?::(\d{1,5}))?(\/[^\s?#]*)?/i.exec(url);
+    const scheme = m ? m[1].toLowerCase() : '';
+    const host = m ? m[2] : str(url, 128);
+    const keyPart = m?.[4] ? m[4].slice(1) : '';
+    return {
+      host: host ? host.slice(0, 128) : null,
+      port: m?.[3] ? Number(m[3]) : null,
+      proto: scheme.startsWith('stratum2') ? 'sv2' : 'sv1',
+      user: str(p.User, 200),
+      key: /^[1-9A-HJ-NP-Za-km-z]{40,64}$/.test(keyPart) ? keyPart : null,
+      active: p['Stratum Active'] === true || p['Stratum Active'] === 'true' || p['Stratum Active'] === 'True',
+      alive: p.Status === 'Alive',
+    };
+  }).filter((p) => p.host);
+  const activeIdx = Math.max(0, parsed.findIndex((p) => p.active) >= 0 ? parsed.findIndex((p) => p.active) : parsed.findIndex((p) => p.alive));
+  const slots = parsed.slice(0, 2).map((p, i) => ({ slot: i === 0 ? 'primary' : 'fallback', host: p.host, port: p.port, proto: p.proto, user: p.user, key: p.key }));
+  const a = parsed[activeIdx] ?? null;
+  const [p0, p1] = parsed;
+  return {
+    pools: slots,
+    active: a,
+    fallback: activeIdx > 0,
+    fallbackSame: !!(p0 && p1 && p0.host === p1.host && p0.port === p1.port && p0.user === p1.user),
+  };
+}
+
+/** The MAC a vendor exposes over the API (only used to derive the HMAC device key). */
+export function macOf(vendor, replies) {
+  const v = arr(replies.version, 'VERSION')[0] ?? {};
+  const s = arr(replies.summary, 'SUMMARY')[0] ?? {};
+  const mac = vendor === 'avalon' ? v.MAC : vendor === 'whatsminer' ? s.MAC : null;
+  return typeof mac === 'string' && /^[0-9a-f]{2}(:?[0-9a-f]{2}){5}$/i.test(mac.trim()) ? mac.trim().toLowerCase().replace(/[^0-9a-f]/g, '') : null;
+}
+
+/**
+ * Map the replies of one miner into a reading. Throws if the essentials (a hashrate) are
+ * missing, so the caller can report a parse failure.
+ * @param {string} vendor one of VENDORS
+ * @param {{version?: object|null, summary?: object|null, stats?: object|null, estats?: object|null, pools?: object|null, devs?: object|null, devdetails?: object|null, temps?: object|null, fans?: object|null, mcbStatus?: object|null}} replies
+ * @param {{ip: string, deviceKey: string}} where
+ */
+export function normalizeCgminer(vendor, replies, { ip, deviceKey }) {
+  if (!VENDORS[vendor]) throw new Error(`unknown vendor ${vendor}`);
+  const version = arr(replies.version, 'VERSION')[0] ?? {};
+  const summary = arr(replies.summary, 'SUMMARY')[0] ?? null;
+  const stats = arr(replies.stats, 'STATS');
+  const devs = arr(replies.devs, 'DEVS');
+  const pl = poolsOf(replies.pools);
+  const details = arr(replies.devdetails, 'DEVDETAILS');
+  const temps = arr(replies.temps, 'TEMPS');
+  const fanList = arr(replies.fans, 'FANS').map((f) => pos(f.RPM)).filter((f) => f != null && f > 0);
+  let hashrate = null; let expected = null; let chipTemp = null; let fans = []; let power = null;
+  let model = null; let firmware = null; let errPct = summary ? pos(summary['Device Hardware%']) : null;
+  let uptimeS = summary ? pos(summary.Elapsed) : null;
+  let algo = 'sha256'; let overheat = false;
+  const mhs = (o, keys) => { for (const k of keys) if (o && pos(o[k]) != null) return pos(o[k]) * 1e6; return null; };
+  const ghs = (o, keys) => { for (const k of keys) if (o && pos(o[k]) != null) return pos(o[k]) * 1e9; return null; };
+
+  switch (vendor) {
+    case 'goldshell': {
+      const mcb = replies.mcbStatus && typeof replies.mcbStatus === 'object' ? replies.mcbStatus : {};
+      hashrate = mhs(summary, ['MHS 20s', 'MHS 5s', 'MHS av']) ?? (devs.length ? devs.reduce((s, d) => s + (mhs(d, ['MHS 20s', 'MHS av']) ?? 0), 0) || null : null);
+      chipTemp = maxOf(devs.flatMap((d) => Object.keys(d).filter((k) => /^tstemp-\d+$/.test(k)).map((k) => temp(d[k]))));
+      const fanSrc = stats.find((s) => num(s.fan_num) != null) ?? devs[0] ?? {};
+      fans = Object.keys(fanSrc).filter((k) => /^fan\d+$/.test(k)).sort().map((k) => pos(fanSrc[k])).filter((f) => f != null && f > 0);
+      overheat = devs.some((d) => String(d.overheat) === '1');
+      model = str(mcb.model) ? str(mcb.model).replace(/-/g, ' ') : 'Goldshell';
+      firmware = str(mcb.firmware) ?? str(version.Miner);
+      algo = 'other'; // Goldshell builds are mostly non-SHA256 (Blake2b, Kadena, ...)
+      break;
+    }
+    case 'antminer': case 'vnish': case 'luxos': {
+      const s1 = stats.find((s) => 'GHS 5s' in s || 'total_rateideal' in s || 'chain_rate1' in s) ?? {};
+      hashrate = ghs(summary, ['GHS 5s', 'GHS av']) ?? ghs(s1, ['GHS 5s', 'GHS av']);
+      const unit = { GH: 1e9, TH: 1e12, MH: 1e6 }[String(s1.rate_unit ?? 'GH').toUpperCase()] ?? 1e9;
+      expected = pos(s1.total_rateideal) != null ? pos(s1.total_rateideal) * unit : null;
+      const chipKeys = Object.keys(s1).filter((k) => /^temp_chip\d+$/.test(k));
+      chipTemp = chipKeys.length ? maxOf(chipKeys.flatMap((k) => dashList(s1[k])))
+        : maxOf(Object.keys(s1).filter((k) => /^temp2_\d+$/.test(k)).map((k) => temp(s1[k])));
+      fans = Object.keys(s1).filter((k) => /^fan\d+$/.test(k)).sort((a, b) => Number(a.slice(3)) - Number(b.slice(3))).map((k) => pos(s1[k])).filter((f) => f != null && f > 0);
+      const typeSrc = str(version.Type, 128) ?? str(stats[0]?.Type, 128);
+      model = cleanModel(typeSrc);
+      if (vendor === 'luxos') firmware = str(version.LUXminer);
+      else if (vendor === 'vnish') {
+        const m = /vnish[ _-]?v?(\d[\d.]*)/i.exec(JSON.stringify(replies.version ?? {}));
+        firmware = m ? `Vnish ${m[1].replace(/\.$/, '')}` : 'Vnish';
+      }
+      else firmware = str(version.CompileTime) ?? str(version.BMMiner);
+      if (uptimeS == null) uptimeS = pos(s1.Elapsed);
+      if (chipTemp == null) chipTemp = maxOf(temps.map((t) => temp(t.Chip)));
+      if (!fans.length) fans = fanList;
+      if (model && /\bL[379]\b/i.test(model)) algo = 'scrypt';
+      break;
+    }
+    case 'braiins': {
+      hashrate = mhs(summary, ['MHS 1m', 'MHS 5s', 'MHS av']) ?? (devs.length ? devs.reduce((s, d) => s + (mhs(d, ['MHS 1m', 'MHS 5s', 'MHS av']) ?? 0), 0) || null : null);
+      chipTemp = maxOf(temps.map((t) => temp(t.Chip))) ?? maxOf(devs.map((d) => temp(d.Temperature)));
+      fans = fanList;
+      model = cleanModel(str(details[0]?.Model, 128)?.replace(/^Bitmain\s+/i, '')) ?? 'Braiins OS miner';
+      firmware = str(version['BOSminer+']) ?? str(version.BOSminer) ?? str(version.BOSer);
+      break;
+    }
+    case 'whatsminer': {
+      hashrate = mhs(summary, ['MHS 1m', 'MHS 5s', 'MHS av']);
+      expected = summary && pos(summary['Factory GHS']) != null ? pos(summary['Factory GHS']) * 1e9 : null;
+      chipTemp = temp(summary?.['Chip Temp Max']) ?? maxOf(devs.map((d) => temp(d['Chip Temp Max']) ?? temp(d.Temperature)));
+      fans = [pos(summary?.['Fan Speed In']), pos(summary?.['Fan Speed Out'])].filter((f) => f != null && f > 0);
+      power = pos(summary?.Power);
+      const fam = str(details[0]?.Model, 64)?.split('_')[0];
+      model = fam && /^M\d/i.test(fam) ? `Whatsminer ${fam.toUpperCase()}` : 'Whatsminer';
+      firmware = str(String(summary?.['Firmware Version'] ?? '').replace(/'/g, ''));
+      break;
+    }
+    case 'avalon': {
+      const mmRaw = [...arr(replies.estats, 'STATS'), ...stats].map((s) => Object.entries(s).find(([k]) => /^MM ID0/.test(k))?.[1]).find((v) => typeof v === 'string');
+      const mm = parseAvalonMM(mmRaw);
+      hashrate = mhs(summary, ['MHS 1m', 'MHS 30s', 'MHS 5s', 'MHS av']) ?? (num(mm.GHSspd) != null ? num(mm.GHSspd) * 1e9 : null)
+        ?? (devs.length ? devs.reduce((s, d) => s + (mhs(d, ['MHS 1m', 'MHS 30s', 'MHS av']) ?? 0), 0) || null : null);
+      expected = num(mm.GHSmm) != null ? num(mm.GHSmm) * 1e9 : null;
+      chipTemp = temp(mm.TMax) ?? temp(mm.MTmax?.split(/\s+/).map(Number).reduce((a, b) => Math.max(a, b), 0));
+      fans = Object.keys(mm).filter((k) => /^Fan\d+$/.test(k)).sort().map((k) => pos(mm[k])).filter((f) => f != null && f > 0);
+      power = pos(mm.WALLPOWER) ?? (mm.PS ? lastNum(mm.PS) : null);
+      if (errPct == null && mm.DH) errPct = pos(mm.DH);
+      if (uptimeS == null) uptimeS = pos(mm.Elapsed) ?? pos(devs[0]?.['Device Elapsed']);
+      model = str(version.PROD) ?? (str(version.MODEL) ? `Avalon ${str(version.MODEL)}` : 'Avalon');
+      firmware = str(version.VERSION) ?? str(mm.Ver);
+      break;
+    }
+    default: break;
+  }
+  if (hashrate == null) throw new Error(`${vendor}: no hashrate in the replies`);
+  // Shares: SUMMARY, else the per-board totals (Avalon may answer without a summary).
+  const sumOrPools = (k) => (summary && pos(summary[k]) != null ? pos(summary[k])
+    : devs.some((d) => pos(d[k]) != null) ? devs.reduce((s, d) => s + (pos(d[k]) ?? 0), 0) : null);
+  const a = pl.active;
+  return {
+    deviceKey,
+    ip,
+    ok: true,
+    hostname: model,
+    model,
+    asic: null,
+    algo,
+    firmware: firmware ? firmware.slice(0, 64) : null,
+    hashrate,
+    hashrate10m: null,
+    expected,
+    chipTemp,
+    vrTemp: null,
+    fans: fans.slice(0, 4),
+    errPct: errPct != null && errPct <= 100 ? errPct : null,
+    uptimeS,
+    sharesAcc: sumOrPools('Accepted'),
+    sharesRej: sumOrPools('Rejected'),
+    fallback: pl.fallback,
+    fallbackSame: pl.fallbackSame,
+    power,
+    overheat,
+    paused: false,
+    stratumHost: a?.host ?? null,
+    stratumPort: a?.port ?? null,
+    stratumUser: a?.user ?? null,
+    resetReason: null,
+    blockFound: summary ? pos(summary['Found Blocks']) : null,
+    pools: pl.pools,
+    protocol: `cgminer:${vendor}`,
+  };
+}
+
+/** Best-effort model and firmware from whatever replies came back (for a failed parse's check-in). */
+export function guessIdentity(vendor, replies) {
+  const v = arr(replies.version, 'VERSION')[0] ?? {};
+  const model = cleanModel(str(v.Type, 128) ?? str(arr(replies.stats, 'STATS')[0]?.Type, 128)) ?? str(v.PROD) ?? VENDORS[vendor]?.name ?? null;
+  const firmware = str(v.CompileTime) ?? str(v.LUXminer) ?? str(v['BOSminer+']) ?? str(v.BOSminer) ?? str(v.VERSION) ?? str(v.Miner) ?? null;
+  return { model, firmware };
+}
