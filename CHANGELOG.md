@@ -1,0 +1,179 @@
+# Changelog
+
+What's new in Splash Monitor: the dashboard, the alerts and the agent. Newest first. Also at https://monitor.splashpool.us/changelog.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Each worker shows its block history: every block it found, with the coin and the pool, even after you switch pools.
+
+### Changed
+- Alert emails now come from monitor@alerts.splashpool.us. Add it to your contacts so alerts don't land in spam.
+- The Docker command on the Setup page always matches the current agent version.
+- A "What's new" link in the footer leads to this list.
+
+### Security
+- Security improvements.
+
+## [1.9.0] - 2026-12-01
+
+Fallback checks are smarter: Monitor tells you when a miner has no real backup pool, and stops suggesting fallbacks that would go down together with your main pool.
+
+### Added
+- A "No real fallback configured" notice when a miner's fallback is the same pool as its main one.
+
+### Changed
+- Fallback suggestions name a public pool, and fallbacks on the same server as the main pool are labelled.
+
+### Fixed
+- Monitor no longer suggests a fallback that runs on the same home server as the miner's main pool.
+
+## [1.8.0] - 2026-12-01
+
+Monitor now warns you when a miner's fallback pool stops answering, so you find out before you need it. The agent only opens a quick connection to check, and sends nothing to the pool.
+
+### Added
+- An alert when a miner's fallback pool hasn't answered for 30 minutes.
+
+### Changed
+- The agent finds AxeDGB by what it is, not only by the address you gave it.
+
+## [1.7.1] - 2026-12-01
+
+Monitor checks that each miner points at a pool port for the algorithm it mines, and warns you when too many of a miner's shares are rejected.
+
+### Added
+- Config check: a warning when a miner's main or fallback pool port is for a different algorithm.
+- An alert when a miner's rejected shares run high.
+
+### Fixed
+- The agent keeps finding AxeDGB after Docker moves it to a new address.
+
+## [1.7.0] - 2026-12-01
+
+Block detection works on more pools and coins, using public network difficulty for Bitcoin, testnet and DigiByte. Each worker shows whether block detection is on, and why not when it's off.
+
+### Added
+- Network difficulty from public sources for Bitcoin, testnet4 and DigiByte, or from your own node if you run one.
+- Block detection status on each worker, with the reason when it's off or paused.
+
+### Changed
+- DigiByte difficulty is tracked per algorithm.
+
+## [1.6.0] - 2026-12-01
+
+Monitor emails you when one of your miners finds a block, one email per block. Goldshell miners show the algorithm they are actually mining.
+
+### Added
+- Block-found emails, detected from your miner's best share, with a separate setting for testnet blocks.
+
+### Changed
+- Goldshell miners show the algorithm set on the miner (a KD5 can mine either).
+- Miners that send incomplete data still appear on the dashboard.
+
+### Fixed
+- Signing in takes you straight to your dashboard, and there's a link to it if you're already signed in.
+
+## [1.5.0] - 2026-12-01
+
+Pool groups work with any pool, not just Splash: pick a known pool, a pool on your own node, or group by pool address. Your data is better protected.
+
+### Added
+- Pool groups for any pool: from a list of known pools, a pool on your own node, or by pool hostname.
+
+### Security
+- Security improvements.
+
+## [1.4.1] - 2026-11-30
+
+Fixes saving your agent token on the Umbrel app's page.
+
+### Fixed
+- Umbrel app: saving the agent token no longer fails with "This page expired".
+
+## [1.4.0] - 2026-11-30
+
+The agent is now an Umbrel app, installable from the Splash Pool community app store. Its source code is public under the MIT license, so you can see exactly what it reads.
+
+### Added
+- The agent as an Umbrel app.
+- The agent's source code, published under the MIT license.
+
+### Changed
+- The Terms say Monitor is free.
+
+## [1.3.0] - 2026-11-30
+
+Monitor works on your phone and installs like an app. Setup is self-serve: sign up, run the agent from the Setup page or Docker, and see your miners. You can delete your account and data at any time.
+
+### Added
+- Install Monitor as an app on your phone or computer; the dashboard fits a phone screen.
+- The agent as a Docker image.
+- A Setup page with the agent download and install steps.
+- Temperature alerts with a default limit for each miner model, adjustable per worker.
+- Delete your account and all your data from the Account page.
+- Terms of use and Privacy policy.
+- Rotate your agent token from the dashboard if it leaks.
+
+### Changed
+- A wider dashboard on desktop, so worker tables fit.
+
+### Fixed
+- The found-miners list no longer shows a stray separator when a miner doesn't report its chip.
+
+### Security
+- Security improvements.
+
+## [1.2.0] - 2026-11-30
+
+The agent reads more kinds of miners, including any with a CGMiner-compatible API. Miners it finds but can't read are listed, with a hint on how to fix it.
+
+### Added
+- Reads miners with a CGMiner-compatible API (port 4028), read-only.
+- A list of miners the agent found but couldn't read, and a banner when a miner's API is turned off.
+- A public list of supported miners, built from anonymous check-ins.
+- Optional: share a sample of your miner's data to help add support for it.
+
+## [1.1.0] - 2026-11-30
+
+The agent reads Hammer Miner (BC04) miners, so they show on your dashboard and get alerts like your other miners.
+
+### Added
+- Hammer Miner (BC04) support.
+
+## [1.0.0] - 2026-11-29
+
+Monitor uses a small agent on your home network that finds your miners and reads them, without changing anything. The dashboard groups workers by pool, shows blocks found, and checks each miner's pool settings for mistakes.
+
+### Added
+- The local agent: finds Bitaxe and other AxeOS miners on your network and reads them, read-only.
+- Dashboard: your miners, pool groups and blocks found, yours first.
+- Block alerts for Splash Pool.
+- Config check: wrong port or network, Stratum V2 authority key, payout address type.
+
+### Changed
+- The fallback "all clear" email says when a fallback was set to the main pool.
+
+## [0.1.0] - 2026-11-29
+
+The first version: Monitor watches your Splash Pool workers and emails you when one goes offline, its hashrate drops, or it comes back.
+
+### Added
+- Offline, low-hashrate and back-online email alerts.
+- A dashboard with a button to send yourself a test email.
+
+[Unreleased]: https://monitor.splashpool.us/changelog#latest
+[1.9.0]: https://monitor.splashpool.us/changelog#v1.9.0
+[1.8.0]: https://monitor.splashpool.us/changelog#v1.8.0
+[1.7.1]: https://monitor.splashpool.us/changelog#v1.7.1
+[1.7.0]: https://monitor.splashpool.us/changelog#v1.7.0
+[1.6.0]: https://monitor.splashpool.us/changelog#v1.6.0
+[1.5.0]: https://monitor.splashpool.us/changelog#v1.5.0
+[1.4.1]: https://monitor.splashpool.us/changelog#v1.4.1
+[1.4.0]: https://monitor.splashpool.us/changelog#v1.4.0
+[1.3.0]: https://monitor.splashpool.us/changelog#v1.3.0
+[1.2.0]: https://monitor.splashpool.us/changelog#v1.2.0
+[1.1.0]: https://monitor.splashpool.us/changelog#v1.1.0
+[1.0.0]: https://monitor.splashpool.us/changelog#v1.0.0
+[0.1.0]: https://monitor.splashpool.us/changelog#v0.1.0
