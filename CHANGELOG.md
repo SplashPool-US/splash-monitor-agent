@@ -109,7 +109,7 @@ The agent is now an Umbrel app, installable from the Splash Pool community app s
 - The agent's source code, published under the MIT license.
 
 ### Changed
-- The Terms say Monitor is offered at no charge during the beta.
+- The Terms say Monitor is in open beta, limited to the first 100 accounts.
 
 ## [1.3.0] - 2026-11-30
 
