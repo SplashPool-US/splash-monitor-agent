@@ -10,8 +10,8 @@ repository; issues and pull requests are welcome, changes are applied there and 
 
 ## Install
 
-- **Umbrel:** the "Splash Monitor Agent" app from the [Splash Pool community app store](https://github.com/bryceeshelman-beep/splashpool-umbrel-store).
-- **Docker:** image `ghcr.io/bryceeshelman-beep/splash-monitor-agent` (amd64, arm64, arm/v7), see
+- **Umbrel:** the "Splash Monitor Agent" app from the [Splash Pool community app store](https://github.com/SplashPool-US/splashpool-umbrel-store).
+- **Docker:** image `ghcr.io/splashpool-us/splash-monitor-agent` (amd64, arm64, arm/v7), see
   [deploy/docker/README.md](deploy/docker/README.md).
 - **Node.js 18+:** see [agent/README.md](agent/README.md), or the script install on Monitor's Setup page.
 

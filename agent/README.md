@@ -34,7 +34,7 @@ AGENT_TOKEN=smagent_... AGENT_URL=https://monitor.splashpool.us node agent/index
 
 ## Docker
 
-A multi-arch image (`ghcr.io/bryceeshelman-beep/splash-monitor-agent`) runs this same code as an
+A multi-arch image (`ghcr.io/splashpool-us/splash-monitor-agent`) runs this same code as an
 unprivileged user. Run it with host networking so it can see your home network; see
 [deploy/docker/README.md](../deploy/docker/README.md). Without host networking (and without
 `AGENT_SUBNETS`) the agent can only see Docker's own network: it then skips scanning, says so in its
@@ -47,4 +47,4 @@ token in a browser: it saves it as `AGENT_TOKEN_FILE` (mode 600, never shown aga
 doing from `AGENT_STATE_DIR/status.json` (last report, network scanned, miners read, refused token, agent stopped).
 Run it next to the agent with the same `AGENT_STATE_DIR` and `AGENT_TOKEN_FILE`, behind something that requires a
 login (on Umbrel: the app gateway with the Umbrel login). It doesn't talk to miners or to Monitor. Posts need the
-page's own form token and a same-origin `Origin`. See [the Umbrel app store repo](https://github.com/bryceeshelman-beep/splashpool-umbrel-store).
+page's own form token and a same-origin `Origin`. See [the Umbrel app store repo](https://github.com/SplashPool-US/splashpool-umbrel-store).

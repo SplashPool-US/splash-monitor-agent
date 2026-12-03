@@ -4,7 +4,10 @@ The agent reads the miners on your home network and reports to
 [Splash Monitor](https://monitor.splashpool.us). It is **read-only**: it never logs in to a miner,
 never changes settings, never restarts or updates anything. Details: [agent/README.md](../../agent/README.md).
 
-Image: `ghcr.io/bryceeshelman-beep/splash-monitor-agent` (linux/amd64, linux/arm64, linux/arm/v7).
+Image: `ghcr.io/splashpool-us/splash-monitor-agent` (linux/amd64, linux/arm64, linux/arm/v7).
+Versions up to 1.9.0 were first published as `ghcr.io/bryceeshelman-beep/splash-monitor-agent`. Those tags stay
+available and are the same images (same digests), so an existing install keeps working; new versions are published
+only under `splashpool-us`.
 It runs as the unprivileged `node` user (uid 1000), needs no extra capabilities, and works with a
 read-only root filesystem. Its only state is one small volume at `/data`.
 
@@ -29,7 +32,7 @@ docker volume create splash-monitor-agent
 docker run -d --name splash-monitor-agent --restart unless-stopped \
   --network host --env-file agent.env \
   -v splash-monitor-agent:/data --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/bryceeshelman-beep/splash-monitor-agent:1.3.0
+  ghcr.io/splashpool-us/splash-monitor-agent:1.3.0
 ```
 
 ## Why host networking (`network_mode: host` / `--network host`)
