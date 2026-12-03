@@ -54,6 +54,7 @@ export function algoOf(d) {
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null));
 const str = (v, max = 128) => (typeof v === 'string' && v !== '' ? v.slice(0, max) : null);
+const pct = (v) => { const n = num(v); return n != null && n >= 0 && n <= 100 ? n : null; };
 const bool = (v) => (v === true || v === 1 || v === '1' ? true : v === false || v === 0 || v === '0' ? false : null);
 
 /**
@@ -92,7 +93,8 @@ export function normalize(d, { ip, deviceKey }) {
     chipTemp: num(d.chipTemp) ?? (temp != null && temp > 0 ? temp : null),
     vrTemp: num(d.vrTemp) != null && num(d.vrTemp) > 0 ? num(d.vrTemp) : null,
     fans,
-    errPct: num(d.errorPercentage),
+    // A percentage: outside 0–100 it isn't one (an 801 with dead ASICs reported 104.95 after a reboot) → unknown.
+    errPct: pct(d.errorPercentage),
     uptimeS: num(d.uptimeSeconds),
     sharesAcc: num(d.sharesAccepted),
     sharesRej: num(d.sharesRejected),

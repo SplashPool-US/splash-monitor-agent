@@ -16,7 +16,7 @@ import { collectNetDiff, findAxeDgbUi, isAxeDgbUi, AXEDGB_AUTO_BASE } from './ne
 import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 
-export const AGENT_VERSION = '1.9.1';
+export const AGENT_VERSION = '1.9.2';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;

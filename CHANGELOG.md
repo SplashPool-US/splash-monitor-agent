@@ -3,6 +3,13 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.9.2] - 2026-12-03
+
+One miner reporting a nonsense error rate no longer stops Monitor from hearing about all of your miners.
+
+### Fixed
+- A Bitaxe-style (AxeOS) miner that reports an error rate above 100% or below 0%, which can happen when its chips fail after a reboot, is now sent as "error rate unknown". Before, Monitor refused the whole report, so none of your miners updated and you got an "agent silent" alert instead of one about the miner that was actually in trouble.
+
 ## [1.9.1] - 2026-12-03
 
 Stops false "wrong port" alerts on the Goldshell KD5, and tells us more about devices the agent finds but can't read yet, so we can add support for them sooner.
@@ -102,7 +109,7 @@ The agent is now an Umbrel app, installable from the Splash Pool community app s
 - The agent's source code, published under the MIT license.
 
 ### Changed
-- The Terms say Monitor is free.
+- The Terms say Monitor is offered at no charge during the beta.
 
 ## [1.3.0] - 2026-11-30
 
@@ -164,6 +171,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.9.2]: https://monitor.splashpool.us/changelog#agent-v1.9.2
 [1.9.1]: https://monitor.splashpool.us/changelog#agent-v1.9.1
 [1.9.0]: https://monitor.splashpool.us/changelog#v1.9.0
 [1.8.0]: https://monitor.splashpool.us/changelog#v1.8.0
