@@ -9,7 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import { looksLikeHammer } from './hammer.mjs';
-import { vendorFromWeb } from './fingerprint.mjs';
+import { vendorFromWeb, pageTitle } from './fingerprint.mjs';
 
 export const INFO_PATH = '/api/system/info';
 export const HAMMER_PATHS = ['/v2/device/info', '/v2/device/status', '/v2/miner/status'];
@@ -140,15 +140,27 @@ export function httpGetJson(ip, reqPath, opts = {}) {
 export async function webFingerprint(ip, opts = {}) {
   const r = await httpGet(ip, FINGERPRINT_PATH, { ...opts, maxBytes: FINGERPRINT_BYTES, keepPartial: true });
   if (!r) return null;
-  return { status: r.status, vendor: vendorFromWeb({ status: r.status, headers: r.headers, body: r.body }) };
+  return { status: r.status, vendor: vendorFromWeb({ status: r.status, headers: r.headers, body: r.body }), title: pageTitle(r.body) };
 }
 
-/** Goldshell: GET /mcb/status → {model, firmware, ...} plus `algoname` from GET /mcb/setting (when it has one), or null. */
-export async function getGoldshellStatus(ip, opts) {
+/** /mcb/setting is slow on some Goldshell firmware (KD5 2.2.x): a longer wait, and one retry. */
+export const GOLDSHELL_SETTING_TIMEOUT_MS = 3000;
+
+/**
+ * Goldshell: GET /mcb/status → {model, firmware, ...} plus `algoname` from GET /mcb/setting (when it has one), or null.
+ * When the setting page doesn't answer (after one retry), `settingFailed: true` says so: the caller must not guess the
+ * algorithm from the model then, since a multi-algo miner (KD5) can be on either.
+ */
+export async function getGoldshellStatus(ip, opts = {}) {
   const r = await httpGetJson(ip, GOLDSHELL_STATUS_PATH, opts);
   if (r?.status !== 200 || !r.data || typeof r.data !== 'object') return null;
-  const s = await httpGetJson(ip, GOLDSHELL_SETTING_PATH, opts);
-  const algoname = s?.status === 200 && typeof s.data?.algoname === 'string' ? s.data.algoname.slice(0, 32) : null; // nothing else from settings (it holds the MAC)
+  const so = { ...opts, timeoutMs: Math.max(opts.timeoutMs ?? 0, GOLDSHELL_SETTING_TIMEOUT_MS) };
+  let s = await httpGetJson(ip, GOLDSHELL_SETTING_PATH, so);
+  if (s?.status !== 200 || !s.data) s = await httpGetJson(ip, GOLDSHELL_SETTING_PATH, so);
+  if (s?.status !== 200 || !s.data || typeof s.data !== 'object') {
+    return { ...r.data, settingFailed: s ? `HTTP ${s.status}${s.status === 200 ? ', not JSON' : ''}` : 'no answer' };
+  }
+  const algoname = typeof s.data.algoname === 'string' ? s.data.algoname.slice(0, 32) : null; // nothing else from settings (it holds the MAC)
   return algoname ? { ...r.data, algoname } : r.data;
 }
 

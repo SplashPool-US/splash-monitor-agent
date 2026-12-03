@@ -1,6 +1,7 @@
 // Recognise a miner's web UI from GET / (status, two headers, the first 64 KB of the page),
 // for miners whose read API is off or needs a login. The page is only matched against the
-// fixed patterns below and never kept or sent. Patterns follow pyasic's web detection
+// fixed patterns below and never kept or sent; only its <title> (cut to 80 characters, see pageTitle) is reported for
+// devices that can't be read, to help identify them in a support request. Patterns follow pyasic's web detection
 // (Apache-2.0, used as a reference). AxeOS and Hammer are read through their own APIs and
 // are deliberately not listed. Pure.
 
@@ -26,4 +27,18 @@ export function vendorFromWeb(page) {
   const body = String(page.body ?? '').slice(0, 64 * 1024);
   for (const [vendor, test] of RULES) if (test(page.status, h, body)) return vendor;
   return null;
+}
+
+export const TITLE_MAX = 80;
+
+/**
+ * The page's <title>, whitespace collapsed, control characters dropped, cut to TITLE_MAX; null when there is none.
+ * @param {string|null|undefined} body
+ */
+export function pageTitle(body) {
+  const m = /<title[^>]*>([\s\S]{0,2000}?)<\/title>/i.exec(String(body ?? '').slice(0, 64 * 1024));
+  if (!m) return null;
+  const ent = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+  const t = m[1].replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, k) => ent[k]).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, TITLE_MAX) : null;
 }

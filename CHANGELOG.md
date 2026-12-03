@@ -1,25 +1,21 @@
 # Changelog
 
-What's new in Splash Monitor: the dashboard, the alerts and the agent. Newest first. Also at https://monitor.splashpool.us/changelog.
+What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.9.1] - 2026-12-03
+
+Stops false "wrong port" alerts on the Goldshell KD5, and tells us more about devices the agent finds but can't read yet, so we can add support for them sooner.
 
 ### Added
-- Each worker shows its block history: every block it found, with the coin and the pool, even after you switch pools.
-- Blocks are credited to the miner that found them even when the pool doesn't say which one: Monitor checks which of your miners was mining at the time, whose best share matches the block, and which address the block paid. On shared pools, blocks found by other miners still show as pool blocks, never as yours.
-- A notice on a worker whose miner now mines to a different address than the one saved in Monitor.
+- For devices the agent finds but can't read, it now also reports which ports answered and the title of the device's web page. Both show in "Request support" under what the agent saw.
 
 ### Changed
-- Alert emails now come from monitor@alerts.splashpool.us. Add it to your contacts so alerts don't land in spam.
-- The Docker command on the Setup page always matches the current agent version.
-- A "What's new" link in the footer leads to this list.
+- The Umbrel app store listing's wording now matches Monitor's Terms.
 
 ### Fixed
-- A block your miner found just as the pool reported it no longer loses its finder.
-
-### Security
-- Security improvements.
+- Goldshell KD5: when the miner's settings page is slow to answer, the agent now waits longer, tries again and keeps the algorithm it last saw, instead of guessing from the model. This stops false "wrong port for this algorithm" alerts.
+- The buttons on the agent's settings page now use the same font as the rest of the page.
 
 ## [1.9.0] - 2026-12-01
 
@@ -168,7 +164,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
-[Unreleased]: https://monitor.splashpool.us/changelog#latest
+[1.9.1]: https://monitor.splashpool.us/changelog#agent-v1.9.1
 [1.9.0]: https://monitor.splashpool.us/changelog#v1.9.0
 [1.8.0]: https://monitor.splashpool.us/changelog#v1.8.0
 [1.7.1]: https://monitor.splashpool.us/changelog#v1.7.1

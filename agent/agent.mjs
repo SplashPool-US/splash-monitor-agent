@@ -16,7 +16,7 @@ import { collectNetDiff, findAxeDgbUi, isAxeDgbUi, AXEDGB_AUTO_BASE } from './ne
 import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 
-export const AGENT_VERSION = '1.9.0';
+export const AGENT_VERSION = '1.9.1';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
@@ -85,6 +85,29 @@ export function createAgent(o) {
     return Object.assign(r, { [KIND]: 'hammer' });
   }
 
+  // Goldshell settings (the algorithm it mines) sometimes don't answer: use the last algoname read from that miner,
+  // and log once when reads start failing and once when they work again.
+  const lastAlgoname = new Map(); // ip → algoname
+  const settingFailing = new Map(); // ip → since (ms)
+  function goldshellAlgoMemory(ip, mcb) {
+    if (!mcb || typeof mcb !== 'object') return mcb;
+    if (mcb.settingFailed) {
+      if (!settingFailing.has(ip)) {
+        settingFailing.set(ip, now());
+        const known = lastAlgoname.get(ip);
+        log(`goldshell ${ip}: settings page not read (${mcb.settingFailed}, after a retry); ${known ? `using the last known algorithm (${known})` : 'algorithm reported as unknown'} until it answers`);
+      }
+      const known = lastAlgoname.get(ip);
+      return known ? { ...mcb, algoname: known, settingFailed: undefined } : mcb;
+    }
+    if (settingFailing.has(ip)) {
+      log(`goldshell ${ip}: settings page answering again after ${Math.round((now() - settingFailing.get(ip)) / 1000)} s`);
+      settingFailing.delete(ip);
+    }
+    if (typeof mcb.algoname === 'string') lastAlgoname.set(ip, mcb.algoname);
+    return mcb;
+  }
+
   /** Read a CGMiner-API miner of a known vendor; a reading, or a parse failure. */
   async function readCgminer(ip, vendor, versionReply) {
     const replies = {};
@@ -94,7 +117,7 @@ export function createAgent(o) {
       const r = await cg(ip, c);
       replies[c] = r.ok ? r.data : null;
     }
-    if (vendor === 'goldshell') replies.mcbStatus = await goldshell(ip);
+    if (vendor === 'goldshell') replies.mcbStatus = goldshellAlgoMemory(ip, await goldshell(ip));
     const mac = macOf(vendor, replies);
     const deviceKey = deviceKeyFor(o.secret, mac ? { macAddr: mac } : {}, ip);
     try {
@@ -126,26 +149,29 @@ export function createAgent(o) {
     }
     if (r) { const h = await readHammer(ip); if (h) return { reading: h }; }
     if (!cg) return null;
+    // Found but not readable: also its web page's title and which of the checked ports answered (for support requests).
+    const extra = (fp, cgAnswered) => ({ title: fp?.title ?? null, ports: [...(r || fp ? [80] : []), ...(cgAnswered ? [4028] : [])] });
     const v = await cg(ip, 'version');
     if (v.ok) {
       const vendor = identifyVendor(v.data);
       if (vendor) {
         const x = await readCgminer(ip, vendor, v.data);
         if (!x[FAILED]) return { reading: x };
-        return { failure: x, found: { deviceKey: x.deviceKey, ip, vendor, state: 'unknown', reason: 'parse' } };
+        const fp = r && web ? await web(ip) : null;
+        return { failure: x, found: { deviceKey: x.deviceKey, ip, vendor, state: 'unknown', reason: 'parse', ...extra(fp, true) } };
       }
       const st = replyStatus(v.data);
+      const fp = web ? await web(ip) : null;
       if (!st.ok && API_OFF_RE.test(st.msg ?? '')) {
-        const fp = web ? await web(ip) : null;
-        return { found: { deviceKey: ipKey(ip), ip, vendor: fp?.vendor ?? null, state: 'api_off', reason: 'api-error' } };
+        return { found: { deviceKey: ipKey(ip), ip, vendor: fp?.vendor ?? null, state: 'api_off', reason: 'api-error', ...extra(fp, true) } };
       }
-      return { found: { deviceKey: ipKey(ip), ip, vendor: null, state: 'unknown', reason: 'unknown-vendor' } };
+      return { found: { deviceKey: ipKey(ip), ip, vendor: null, state: 'unknown', reason: 'unknown-vendor', ...extra(fp, true) } };
     }
     // No 4028 answer: recognise the web UI of a known miner whose API is off or needs a login.
     if (r && web) {
       const fp = await web(ip);
       if (fp?.vendor) {
-        return { found: { deviceKey: ipKey(ip), ip, vendor: fp.vendor, state: fp.vendor === 'whatsminer' ? 'api_off' : 'login_only', reason: `4028-${v.error}` } };
+        return { found: { deviceKey: ipKey(ip), ip, vendor: fp.vendor, state: fp.vendor === 'whatsminer' ? 'api_off' : 'login_only', reason: `4028-${v.error}`, ...extra(fp, false) } };
       }
     }
     return null;

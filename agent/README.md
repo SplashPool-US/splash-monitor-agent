@@ -11,6 +11,8 @@ passwords are asked for or stored.
 **What it sends.** Your miners' readings (hashrate, temperatures, fans, errors, pool settings) and
 their local IP addresses, to your account only. MAC addresses are turned into an anonymous ID with a
 secret kept on this computer (`data/agent/secret`). Wi-Fi names and serial numbers are never sent.
+For devices it finds but can't read: their local IP address, a brand guess, which of ports 80 and 4028 answered and
+the title of their web page (at most 80 characters); nothing else from the page.
 For each miner it reads, an anonymous check-in (model, firmware, how it was read, whether the values
 made sense) helps build the public list of supported miners.
 

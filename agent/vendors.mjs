@@ -111,13 +111,15 @@ export function lastShareMs(sec, now) {
 /**
  * Goldshell's algo from what it mines now, not from the model: multi-algo firmware reports `algoname` in
  * /mcb/setting ("blake2b(SC)", "blake2s(KDA)"; the KD5 can run either since firmware 2.2.x). Without it,
- * single-algo models: SC (Sia) → blake2b, KD (Kadena) → blake2s. Anything else stays 'other'.
+ * single-algo models: SC (Sia) → blake2b, KD (Kadena) → blake2s. Anything else stays 'other', and so does any model
+ * whose settings didn't answer (the agent then uses the last algoname it read from that miner, if any).
  */
-export function goldshellAlgo(algoname, model) {
+export function goldshellAlgo(algoname, model, { settingFailed = false } = {}) {
   const a = String(algoname ?? '').toLowerCase();
   if (a.startsWith('blake2b')) return 'blake2b';
   if (a.startsWith('blake2s')) return 'blake2s';
   if (a) return 'other';
+  if (settingFailed) return 'other'; // settings unread: don't guess from the model (a KD5 can mine either)
   const m = String(model ?? '').replace(/^goldshell\s*/i, '');
   if (/^sc/i.test(m)) return 'blake2b';
   if (/^kd/i.test(m)) return 'blake2s';
@@ -158,7 +160,7 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.no
       overheat = devs.some((d) => String(d.overheat) === '1');
       model = str(mcb.model) ? str(mcb.model).replace(/-/g, ' ') : 'Goldshell';
       firmware = str(mcb.firmware) ?? str(version.Miner);
-      algo = goldshellAlgo(mcb.algoname, model);
+      algo = goldshellAlgo(mcb.algoname, model, { settingFailed: !!mcb.settingFailed });
       break;
     }
     case 'antminer': case 'vnish': case 'luxos': {

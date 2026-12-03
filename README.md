@@ -5,7 +5,7 @@ reads them once a minute and reports to your Monitor account. Read-only toward m
 pages and nine read-only CGMiner API commands on port 4028. It never logs in to a miner, never asks for miner
 passwords and never changes a setting. Plain Node.js, no dependencies.
 
-Version 1.9.0. This repository is the agent's source, published from Splash Monitor's main (private)
+Version 1.9.1. This repository is the agent's source, published from Splash Monitor's main (private)
 repository; issues and pull requests are welcome, changes are applied there and synced here.
 
 ## Install

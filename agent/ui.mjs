@@ -47,7 +47,7 @@ main{max-width:640px;margin:0 auto;padding:24px 16px 48px}h1{font-size:22px;marg
 .row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}
 .row span:last-child{text-align:right}a{color:var(--acc)}ol{padding-left:20px;margin:6px 0}
 input[type=password]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:14px ui-monospace,monospace}
-button{margin-top:10px;padding:9px 16px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+button{margin-top:10px;padding:9px 16px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-family:inherit;font-size:15px;font-weight:600;cursor:pointer}
 button.link{background:none;color:var(--bad);padding:0;margin:0;font-weight:500}summary{cursor:pointer;color:var(--acc)}
 .mono{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}`;
 
