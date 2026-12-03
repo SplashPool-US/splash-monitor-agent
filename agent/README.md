@@ -32,6 +32,43 @@ AGENT_TOKEN=smagent_... AGENT_URL=https://monitor.splashpool.us node agent/index
 | `AGENT_POLL_SECONDS` | `60` | |
 | `AGENT_SCAN_MINUTES` | `30` | How often to look for new miners. |
 
+## Network difficulty from your own nodes (optional, 1.7+)
+
+The Monitor reads network difficulty from public sources (mempool.space for BTC and testnet4,
+digiexplorer.info for DGB). If you run your own nodes, the agent can send theirs too; they are
+preferred while fresh. XBT has no public source, so DATUM is the only one. Set any of:
+
+- `NETDIFF_BTC_RPC_URL` + `NETDIFF_BTC_RPC_CONF`, `NETDIFF_TBTC_RPC_URL` + `NETDIFF_TBTC_RPC_CONF`:
+  a Bitcoin node's RPC on loopback (`http://127.0.0.1:8332`) and its `bitcoin.conf`. Only
+  `getmininginfo` is called. The password is read from the conf on each call and never sent anywhere.
+- `NETDIFF_AXEDGB_URL`: AxeDGB's UI (DGB per algo), as a hint: the agent uses it only if it identifies as
+  AxeDGB, and otherwise looks for AxeDGB on the same /24 (Docker can move it). `auto`: look on Umbrel's
+  Docker network (10.21.0.x:3000).
+- `NETDIFF_DATUM_URL`: the DATUM gateway's dashboard (XBT).
+
+LAN and loopback addresses only. The Monitor keeps these values only from the operator's account.
+
+## Fallback pool check (1.8+)
+
+Every 10 minutes the agent opens a plain TCP connection to each miner's fallback pool (the host and
+port set on the miner) and closes it at once. Nothing is sent: no Stratum, no login, no shares. If a
+fallback stops answering for 30 minutes, the Monitor tells you, since that miner would stop mining
+if its primary pool dropped. The fallback is not checked when it's the same as the primary.
+
+## LAN relay for a server off your network (optional, 1.9+, operator only)
+
+When the Monitor server runs off your network, it can't reach the pool apps on your Umbrel.
+The agent reads them instead and sends the results with its post. Off unless set:
+
+- `RELAY_SPLASH_URL`, `RELAY_TESTNET_URL`, `RELAY_DATUM_URL` (e.g. `http://127.0.0.1:<port>`): LAN or loopback
+  URLs only.
+- `RELAY_AXEDGB=on`: AxeDGB's UI and Miningcore, found by identity (same as `NETDIFF_AXEDGB_URL`, else "auto").
+
+Read-only: GET of a fixed list of paths (`agent/relay.mjs`, `RELAY_PATHS`), no redirects. The server says which
+of those paths it wants (e.g. which addresses to look up); anything outside the list is never fetched. Each reply
+is cut down to the fields the server reads before it is sent (DATUM's stats: ~64 KB → ~1 KB). The server keeps
+relayed data only from the operator's account and sends the list of wanted paths only to the operator's agents.
+
 ## Docker
 
 A multi-arch image (`ghcr.io/splashpool-us/splash-monitor-agent`) runs this same code as an

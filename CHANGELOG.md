@@ -7,11 +7,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ### Added
 - Each worker shows its block history: every block it found, with the coin and the pool, even after you switch pools.
+- Blocks are credited to the miner that found them even when the pool doesn't say which one: Monitor checks which of your miners was mining at the time, whose best share matches the block, and which address the block paid. On shared pools, blocks found by other miners still show as pool blocks, never as yours.
+- A notice on a worker whose miner now mines to a different address than the one saved in Monitor.
 
 ### Changed
 - Alert emails now come from monitor@alerts.splashpool.us. Add it to your contacts so alerts don't land in spam.
 - The Docker command on the Setup page always matches the current agent version.
 - A "What's new" link in the footer leads to this list.
+
+### Fixed
+- A block your miner found just as the pool reported it no longer loses its finder.
 
 ### Security
 - Security improvements.

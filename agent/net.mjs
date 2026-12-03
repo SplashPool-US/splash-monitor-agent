@@ -14,7 +14,9 @@ import { vendorFromWeb } from './fingerprint.mjs';
 export const INFO_PATH = '/api/system/info';
 export const HAMMER_PATHS = ['/v2/device/info', '/v2/device/status', '/v2/miner/status'];
 export const GOLDSHELL_STATUS_PATH = '/mcb/status';
-export const READ_PATHS = [INFO_PATH, ...HAMMER_PATHS, GOLDSHELL_STATUS_PATH];
+/** Goldshell settings (GET, no login): only `algoname`, the algo it mines now (multi-algo firmware, e.g. KD5 2.2.6), is kept. */
+export const GOLDSHELL_SETTING_PATH = '/mcb/setting';
+export const READ_PATHS = [INFO_PATH, ...HAMMER_PATHS, GOLDSHELL_STATUS_PATH, GOLDSHELL_SETTING_PATH];
 export const FINGERPRINT_PATH = '/';
 const FINGERPRINT_BYTES = 64 * 1024;
 export const MAX_BODY_BYTES = 256 * 1024;
@@ -141,10 +143,13 @@ export async function webFingerprint(ip, opts = {}) {
   return { status: r.status, vendor: vendorFromWeb({ status: r.status, headers: r.headers, body: r.body }) };
 }
 
-/** Goldshell: GET /mcb/status → {model, firmware, ...} or null. */
+/** Goldshell: GET /mcb/status → {model, firmware, ...} plus `algoname` from GET /mcb/setting (when it has one), or null. */
 export async function getGoldshellStatus(ip, opts) {
   const r = await httpGetJson(ip, GOLDSHELL_STATUS_PATH, opts);
-  return r?.status === 200 ? r.data : null;
+  if (r?.status !== 200 || !r.data || typeof r.data !== 'object') return null;
+  const s = await httpGetJson(ip, GOLDSHELL_SETTING_PATH, opts);
+  const algoname = s?.status === 200 && typeof s.data?.algoname === 'string' ? s.data.algoname.slice(0, 32) : null; // nothing else from settings (it holds the MAC)
+  return algoname ? { ...r.data, algoname } : r.data;
 }
 
 /** The one HTTP request function: GET only, allowlisted paths only, private IPv4 only. */

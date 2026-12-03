@@ -2,6 +2,7 @@
 // Source: GET /v2/device/info, /v2/device/status and /v2/miner/status (see net.mjs).
 // Only the reading fields leave the agent: the raw answers also hold the MAC, serial
 // number and Wi-Fi name, none of which is copied. No dependencies.
+import { parseDiff } from './axeos.mjs';
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const pos = (v) => (num(v) != null && v >= 0 ? v : null);
@@ -65,5 +66,10 @@ export function normalizeHammer({ info, status, miner }, { ip, deviceKey }) {
     blockFound: null,
     pools,
     protocol: 'hammer-http',
+    bestDiff: parseDiff(m.bestDiff),
+    bestSessionDiff: parseDiff(m.bestSessionDiff),
+    lastShareAt: null,
+    networkDiff: null,
+    blockHeight: null,
   };
 }

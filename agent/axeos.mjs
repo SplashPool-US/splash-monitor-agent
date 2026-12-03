@@ -10,9 +10,32 @@ export const READING_FIELDS = [
   'overheat', 'paused', 'stratumHost', 'stratumPort', 'stratumUser', 'resetReason', 'blockFound',
   'pools', // both pool slots' public settings (host, port, protocol, user, SV2 authority key) for the config check
   'protocol', // how it was read: axeos-http | hammer-http | cgminer:<vendor>
+  // Agent 1.5+: pool-side numbers the miner reports about itself (null when it doesn't).
+  'bestDiff', // best share difficulty ever (AxeOS, Hammer keep it across reboots)
+  'bestSessionDiff', // best share difficulty since the miner (or CGMiner) started
+  'lastShareAt', // ms epoch of the last accepted share, CGMiner API only (AxeOS and Hammer don't report it)
+  'networkDiff', // the coin's network difficulty, as the miner sees it (AxeOS)
+  'blockHeight', // current block height, as the miner sees it (AxeOS)
 ];
 /** Fields a reading may lack (older agents). */
-export const OPTIONAL_FIELDS = ['pools', 'protocol'];
+export const OPTIONAL_FIELDS = ['pools', 'protocol', 'bestDiff', 'bestSessionDiff', 'lastShareAt', 'networkDiff', 'blockHeight'];
+/** Upper bound for any difficulty value (share or network); far above anything real. */
+export const MAX_DIFF = 1e30;
+
+const SUFFIX = { k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, e: 1e18 };
+/**
+ * A difficulty as a number: 45141859876, "45141859876", or a short form like "1.53G" / "988.6 M"
+ * (Lucky Miner and some AxeOS builds). Null if it isn't one.
+ */
+export function parseDiff(v) {
+  let n = null;
+  if (typeof v === 'number') n = v;
+  else if (typeof v === 'string') {
+    const m = /^\s*(\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*([kmgtpe])?\s*$/i.exec(v);
+    if (m) n = Number(m[1]) * (m[2] ? SUFFIX[m[2].toLowerCase()] : 1);
+  }
+  return n != null && Number.isFinite(n) && n >= 0 && n < MAX_DIFF ? n : null;
+}
 export const PROTOCOL_RE = /^(axeos-http|hammer-http|cgminer:[a-z]{2,16})$/;
 export const AUTHORITY_KEY_RE = /^[1-9A-HJ-NP-Za-km-z]{40,64}$/;
 
@@ -85,5 +108,10 @@ export function normalize(d, { ip, deviceKey }) {
     blockFound: num(d.blockFound),
     pools,
     protocol: 'axeos-http',
+    bestDiff: parseDiff(d.bestDiff),
+    bestSessionDiff: parseDiff(d.bestSessionDiff),
+    lastShareAt: null,
+    networkDiff: parseDiff(d.networkDifficulty),
+    blockHeight: Number.isInteger(num(d.blockHeight)) && num(d.blockHeight) > 0 ? num(d.blockHeight) : null,
   };
 }

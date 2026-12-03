@@ -2,6 +2,7 @@
 // field maps into the same reading the AxeOS and Hammer readers produce. Detection order and
 // field names follow the open-source pyasic project (Apache-2.0) as a reference; no code is
 // copied. Pure; no dependencies.
+import { parseDiff } from './axeos.mjs';
 
 /**
  * Which allowlisted commands each vendor is read with (and Goldshell's one login-free HTTP
@@ -72,6 +73,8 @@ function poolsOf(reply) {
       key: /^[1-9A-HJ-NP-Za-km-z]{40,64}$/.test(keyPart) ? keyPart : null,
       active: p['Stratum Active'] === true || p['Stratum Active'] === 'true' || p['Stratum Active'] === 'True',
       alive: p.Status === 'Alive',
+      best: parseDiff(p['Best Share']),
+      lastShare: num(p['Last Share Time']),
     };
   }).filter((p) => p.host);
   const activeIdx = Math.max(0, parsed.findIndex((p) => p.active) >= 0 ? parsed.findIndex((p) => p.active) : parsed.findIndex((p) => p.alive));
@@ -81,6 +84,7 @@ function poolsOf(reply) {
   return {
     pools: slots,
     active: a,
+    best: parsed.reduce((b, p) => (p.best != null && (b == null || p.best > b) ? p.best : b), null),
     fallback: activeIdx > 0,
     fallbackSame: !!(p0 && p1 && p0.host === p1.host && p0.port === p1.port && p0.user === p1.user),
   };
@@ -94,14 +98,40 @@ export function macOf(vendor, replies) {
   return typeof mac === 'string' && /^[0-9a-f]{2}(:?[0-9a-f]{2}){5}$/i.test(mac.trim()) ? mac.trim().toLowerCase().replace(/[^0-9a-f]/g, '') : null;
 }
 
+/** Max age of a "Last Share Time" we trust: older (or a relative counter, as some Avalon builds send) → null. */
+export const LAST_SHARE_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
+
+/** POOLS "Last Share Time" (epoch seconds) → ms, only if it's a plausible recent time; 0 means "no share yet". */
+export function lastShareMs(sec, now) {
+  if (sec == null || sec <= 0) return null;
+  const ms = sec * 1000;
+  return ms >= now - LAST_SHARE_MAX_AGE_MS && ms <= now + 5 * 60 * 1000 ? ms : null;
+}
+
+/**
+ * Goldshell's algo from what it mines now, not from the model: multi-algo firmware reports `algoname` in
+ * /mcb/setting ("blake2b(SC)", "blake2s(KDA)"; the KD5 can run either since firmware 2.2.x). Without it,
+ * single-algo models: SC (Sia) → blake2b, KD (Kadena) → blake2s. Anything else stays 'other'.
+ */
+export function goldshellAlgo(algoname, model) {
+  const a = String(algoname ?? '').toLowerCase();
+  if (a.startsWith('blake2b')) return 'blake2b';
+  if (a.startsWith('blake2s')) return 'blake2s';
+  if (a) return 'other';
+  const m = String(model ?? '').replace(/^goldshell\s*/i, '');
+  if (/^sc/i.test(m)) return 'blake2b';
+  if (/^kd/i.test(m)) return 'blake2s';
+  return 'other';
+}
+
 /**
  * Map the replies of one miner into a reading. Throws if the essentials (a hashrate) are
  * missing, so the caller can report a parse failure.
  * @param {string} vendor one of VENDORS
  * @param {{version?: object|null, summary?: object|null, stats?: object|null, estats?: object|null, pools?: object|null, devs?: object|null, devdetails?: object|null, temps?: object|null, fans?: object|null, mcbStatus?: object|null}} replies
- * @param {{ip: string, deviceKey: string}} where
+ * @param {{ip: string, deviceKey: string, now?: number}} where now: for the last-share sanity check
  */
-export function normalizeCgminer(vendor, replies, { ip, deviceKey }) {
+export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.now() }) {
   if (!VENDORS[vendor]) throw new Error(`unknown vendor ${vendor}`);
   const version = arr(replies.version, 'VERSION')[0] ?? {};
   const summary = arr(replies.summary, 'SUMMARY')[0] ?? null;
@@ -128,7 +158,7 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey }) {
       overheat = devs.some((d) => String(d.overheat) === '1');
       model = str(mcb.model) ? str(mcb.model).replace(/-/g, ' ') : 'Goldshell';
       firmware = str(mcb.firmware) ?? str(version.Miner);
-      algo = 'other'; // Goldshell builds are mostly non-SHA256 (Blake2b, Kadena, ...)
+      algo = goldshellAlgo(mcb.algoname, model);
       break;
     }
     case 'antminer': case 'vnish': case 'luxos': {
@@ -226,6 +256,11 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey }) {
     blockFound: summary ? pos(summary['Found Blocks']) : null,
     pools: pl.pools,
     protocol: `cgminer:${vendor}`,
+    bestDiff: null, // CGMiner's Best Share is since its start, not all-time
+    bestSessionDiff: (summary ? parseDiff(summary['Best Share']) : null) ?? pl.best,
+    lastShareAt: a ? lastShareMs(a.lastShare, now) : null,
+    networkDiff: null,
+    blockHeight: null,
   };
 }
 

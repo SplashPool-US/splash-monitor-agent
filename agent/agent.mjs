@@ -12,8 +12,13 @@ import { cgminerCommand, replyStatus, ALLOWED_COMMANDS } from './cgminer.mjs';
 import { identifyVendor, normalizeCgminer, guessIdentity, macOf, VENDORS } from './vendors.mjs';
 import { checkinFor } from './sanity.mjs';
 import { scrubSample } from './scrub.mjs';
+import { collectNetDiff, findAxeDgbUi, isAxeDgbUi, AXEDGB_AUTO_BASE } from './netsource.mjs';
+import { createPoolChecker } from './poolcheck.mjs';
+import { createRelay } from './relay.mjs';
 
-export const AGENT_VERSION = '1.4.1';
+export const AGENT_VERSION = '1.9.0';
+/** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
+const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
 export const RESCAN_MIN_MS = 5 * 60 * 1000;
 export const MAX_SAMPLE_BYTES = 100 * 1024; // matches the server's limit
@@ -33,7 +38,17 @@ export function deviceKeyFor(secret, info, ip) {
  * @param {{secret: Buffer|string, url: string, token: string, subnets?: string, scanEveryMs?: number,
  *   probe?: typeof probeInfo, getInfo?: (ip: string) => Promise<object|null>, getHammer?: typeof netGetHammer,
  *   cgminer?: typeof cgminerCommand|null, webFingerprint?: typeof netWebFingerprint|null, getGoldshellStatus?: typeof netGoldshell|null,
- *   fetchImpl?: typeof fetch, subnetPicker?: typeof pickSubnets, log?: Function, now?: () => number}} o
+ *   fetchImpl?: typeof fetch, subnetPicker?: typeof pickSubnets, log?: Function, now?: () => number,
+ *   netdiff?: {btcRpc?: {url, conf}|null, tbtcRpc?: {url, conf}|null, axedgbUi?: string|null, datumUrl?: string|null}|null,
+ *   readFile?: (f: string) => string, poolCheck?: ((readings: object[]) => Promise<object[]>)|null,
+ *   relay?: {splash?: string|null, testnet?: string|null, datum?: string|null, axedgb?: boolean}|null}} o
+ *   relay (1.9+, optional, operator only): read the operator's pool apps for a server that runs off the LAN
+ *   (agent/relay.mjs: GET of allowlisted paths, cut down to the fields the server reads). AxeDGB via the same
+ *   identity check as netdiff (NETDIFF_AXEDGB_URL hint, else "auto").
+ *   poolCheck (1.8+): plain TCP connect to each miner's fallback pool (nothing sent); off in tests unless injected.
+ *   netdiff (1.7+, optional): the operator's own nodes; their network difficulty is read each cycle (read-only RPC
+ *   getmininginfo on loopback; AxeDGB / DATUM over LAN HTTP GET) and sent with the post. The server keeps it only
+ *   from the operator's account.
  *   Test hooks: getInfo (older: returns the AxeOS JSON) / probe. When a test injects probe or getInfo,
  *   the 4028 and web checks are off unless injected too, so tests never touch the real network.
  */
@@ -44,6 +59,7 @@ export function createAgent(o) {
   const cg = o.cgminer !== undefined ? o.cgminer : injected ? null : (ip, c) => cgminerCommand(ip, c);
   const web = o.webFingerprint !== undefined ? o.webFingerprint : injected ? null : netWebFingerprint;
   const goldshell = o.getGoldshellStatus !== undefined ? o.getGoldshellStatus : injected ? async () => null : netGoldshell;
+  const poolCheck = o.poolCheck !== undefined ? o.poolCheck : injected ? null : createPoolChecker({ now: () => (o.now ? o.now() : Date.now()) });
   const fetchImpl = o.fetchImpl ?? fetch;
   const picker = o.subnetPicker ?? pickSubnets;
   const log = o.log ?? (() => {});
@@ -82,7 +98,7 @@ export function createAgent(o) {
     const mac = macOf(vendor, replies);
     const deviceKey = deviceKeyFor(o.secret, mac ? { macAddr: mac } : {}, ip);
     try {
-      return Object.assign(normalizeCgminer(vendor, replies, { ip, deviceKey }), { [KIND]: 'cgminer', [VENDOR]: vendor });
+      return Object.assign(normalizeCgminer(vendor, replies, { ip, deviceKey, now: now() }), { [KIND]: 'cgminer', [VENDOR]: vendor });
     } catch {
       return { [FAILED]: true, deviceKey, ip, vendor, protocol: `cgminer:${vendor}`, ...guessIdentity(vendor, replies) };
     }
@@ -197,9 +213,58 @@ export function createAgent(o) {
     return payload;
   }
 
-  async function post(readings, checkins, samples) {
+  const netLogged = new Map();
+  // AxeDGB: NETDIFF_AXEDGB_URL is only a hint ("auto": none). Its values are used only from an address that
+  // identifies as AxeDGB (/api/about Server header), re-checked every AXEDGB_SEARCH_MS and whenever a read fails;
+  // otherwise the agent looks for it on that /24 (Docker moves containers), at most every AXEDGB_SEARCH_MS.
+  const axeCfg = o.netdiff?.axedgbUi ?? (o.relay?.axedgb ? 'auto' : null);
+  const axeHint = axeCfg === 'auto' ? AXEDGB_AUTO_BASE : axeCfg;
+  let axeUi = null;
+  let axeVerifiedAt = -Infinity;
+  let axeSearchAt = -Infinity;
+  async function resolveAxeDgb(logOnce) {
+    if (!axeHint) return null;
+    const t = now();
+    if (axeUi && t - axeVerifiedAt < AXEDGB_SEARCH_MS) return axeUi;
+    const candidate = axeUi ?? (axeCfg === 'auto' ? null : axeHint);
+    if (candidate && await isAxeDgbUi(candidate, fetchImpl)) { axeUi = candidate; axeVerifiedAt = t; return axeUi; }
+    if (t - axeSearchAt < AXEDGB_SEARCH_MS) { axeUi = null; return null; }
+    axeSearchAt = t;
+    const found = await findAxeDgbUi(candidate ?? axeHint, { fetchImpl, includeBase: !candidate });
+    if (found) {
+      if (found !== candidate) log(`netdiff: AxeDGB ${candidate ? `moved from ${candidate} to` : 'found at'} ${found}`);
+      netLogged.delete('netdiff dgb');
+      axeUi = found; axeVerifiedAt = t;
+      return axeUi;
+    }
+    axeUi = null;
+    logOnce(`netdiff dgb: AxeDGB not found (tried ${candidate ?? 'nothing'} and the rest of its /24); looking again in ${AXEDGB_SEARCH_MS / 60000} min`);
+    return null;
+  }
+  /** {key: {difficulty, height, source}} from the configured nodes; never credentials. */
+  async function readNetDiff() {
+    const nd = o.netdiff;
+    if (!nd || !(nd.btcRpc || nd.tbtcRpc || nd.axedgbUi || nd.datumUrl)) return null;
+    const logOnce = (m) => { const k = m.split(':')[0]; if (netLogged.get(k) !== m) { netLogged.set(k, m); log(m); } };
+    let got = {};
+    const ui = await resolveAxeDgb(logOnce);
+    try { got = await collectNetDiff({ ...nd, axedgbUi: ui }, { fetchImpl, readFile: o.readFile, now: now(), log: logOnce }); } catch (e) { logOnce(`netdiff: ${e?.message || e}`); }
+    if (ui && !got['dgb-sha256'] && !got['dgb-scrypt']) axeVerifiedAt = -Infinity; // check who answers there next cycle
+    const out = {};
+    for (const [k, v] of Object.entries(got)) { netLogged.delete(`netdiff ${k}`); out[k] = { difficulty: v.difficulty, height: v.height ?? null, source: v.source }; }
+    return Object.keys(out).length ? out : null;
+  }
+
+  const relay = o.relay && Object.values(o.relay).some(Boolean)
+    ? createRelay(o.relay, { fetchImpl, now, log, resolveAxeUi: () => resolveAxeDgb((m) => { const k = m.split(':')[0]; if (netLogged.get(k) !== m) { netLogged.set(k, m); log(m); } }) })
+    : null;
+
+  async function post(readings, checkins, samples, netdiff = null, poolChecks = [], relayEntries = []) {
     const body = { v: 1, agent: { version: AGENT_VERSION }, readings, found: [...found.values()], checkins };
     if (netReport) body.net = netReport;
+    if (netdiff) body.netdiff = netdiff;
+    if (poolChecks.length) body.poolChecks = poolChecks;
+    if (relayEntries.length) body.relay = relayEntries;
     if (samples.length) body.samples = samples;
     if (pendingScan) body.scan = pendingScan;
     let res;
@@ -220,6 +285,10 @@ export function createAgent(o) {
     if (!res.ok) { log(`post: HTTP ${res.status} ${j.error || ''}`.trim()); return { ok: false, status: res.status, error: typeof j.error === 'string' ? j.error.slice(0, 200) : null }; }
     pendingScan = null;
     scanCheckins = [];
+    const dropped = Array.isArray(j.netdiff?.dropped) ? j.netdiff.dropped.filter((x) => typeof x === 'string').slice(0, 5) : [];
+    const note = dropped.length ? `netdiff not accepted: ${dropped.join('; ').slice(0, 300)}` : '';
+    if (note !== (netLogged.get('push') ?? '')) { netLogged.set('push', note); if (note) log(note); }
+    if (relay) relay.setWants(j.relayWant); // what the server wants relayed next (allowlisted, configured sources only)
     sampleKeys = Array.isArray(j.sampleRequests) ? j.sampleRequests.filter((k) => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k)).slice(0, 1) : []; // one per post; the server asks again for the rest
     return { ok: true, scanRequested: !!j.scanRequested };
   }
@@ -236,7 +305,11 @@ export function createAgent(o) {
       if (ip) samples.push({ deviceKey: key, payload: await collectSample(ip) });
     }
     sampleKeys = [];
-    const res = await post(readings, [...scanCheckins, ...checkins], samples);
+    let poolChecks = [];
+    if (poolCheck) { try { poolChecks = await poolCheck(readings); } catch (e) { log(`fallback pool check: ${e?.message || e}`); } }
+    let relayEntries = [];
+    if (relay) { try { relayEntries = await relay.run(); } catch (e) { log(`relay: ${e?.message || e}`); } }
+    const res = await post(readings, [...scanCheckins, ...checkins], samples, await readNetDiff(), poolChecks, relayEntries);
     return { ...res, scanned: due, readings: readings.length };
   }
 

@@ -4,12 +4,19 @@
 // AGENT_POLL_SECONDS (60), AGENT_SCAN_MINUTES (30).
 // AGENT_TOKEN_FILE: read the token from this file (written by the settings page, agent/ui.mjs) instead.
 // Then the agent waits until the file has a token, and picks up a new one without a restart.
+// Optional (1.7+), the operator's own nodes, for network difficulty sent with each post (read-only):
+// NETDIFF_BTC_RPC_URL + NETDIFF_BTC_RPC_CONF, NETDIFF_TBTC_RPC_URL + NETDIFF_TBTC_RPC_CONF (loopback node RPC; the
+// conf is the node's bitcoin.conf, read for rpcuser/rpcpassword on each call, never sent), NETDIFF_AXEDGB_URL
+// (AxeDGB's UI: a hint, or "auto"; the agent finds AxeDGB by identity), NETDIFF_DATUM_URL (DATUM's dashboard). LAN/loopback only.
+// Optional (1.9+, operator only), LAN relay for a server off the LAN: RELAY_SPLASH_URL, RELAY_TESTNET_URL, RELAY_DATUM_URL
+// (LAN/loopback), RELAY_AXEDGB=on (found by identity like NETDIFF_AXEDGB_URL). Read-only GETs, see agent/relay.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createAgent, AGENT_VERSION } from './agent.mjs';
 import { ALLOWED_COMMANDS } from './cgminer.mjs';
+import { RPC_METHODS } from './netsource.mjs';
 import { loadToken, writeStatus } from './statefile.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,7 +39,22 @@ const MIN_INTERVAL_MS = 10_000; // the server refuses posts closer together than
 const TOKEN_CHECK_MS = 5_000;   // with a token file: how often to look for a new or changed token
 const pollMs = Math.max(30, Number(process.env.AGENT_POLL_SECONDS || 60)) * 1000;
 const url = process.env.AGENT_URL || 'http://localhost:3360';
+const env = process.env;
+const rpcFrom = (u, c) => (u && c ? { url: u, conf: c } : null);
+const netdiff = {
+  btcRpc: rpcFrom(env.NETDIFF_BTC_RPC_URL, env.NETDIFF_BTC_RPC_CONF),
+  tbtcRpc: rpcFrom(env.NETDIFF_TBTC_RPC_URL, env.NETDIFF_TBTC_RPC_CONF),
+  axedgbUi: env.NETDIFF_AXEDGB_URL || null,
+  datumUrl: env.NETDIFF_DATUM_URL || null,
+};
+const netdiffOn = Object.entries(netdiff).filter(([, v]) => v).map(([k]) => ({ btcRpc: 'BTC node', tbtcRpc: 'testnet node', axedgbUi: 'AxeDGB', datumUrl: 'DATUM' })[k]);
+// LAN relay (1.9+, operator only): RELAY_SPLASH_URL, RELAY_TESTNET_URL, RELAY_DATUM_URL (LAN/loopback), RELAY_AXEDGB=on.
+const relay = { splash: env.RELAY_SPLASH_URL || null, testnet: env.RELAY_TESTNET_URL || null, datum: env.RELAY_DATUM_URL || null,
+  axedgb: String(env.RELAY_AXEDGB || '').toLowerCase() === 'on' };
+const relayOn = Object.entries(relay).filter(([, v]) => v).map(([k]) => ({ splash: 'Splash', testnet: 'Splash testnet', datum: 'DATUM', axedgb: 'AxeDGB' })[k]);
 const newAgent = (token) => createAgent({
+  netdiff: netdiffOn.length ? netdiff : null,
+  relay: relayOn.length ? relay : null,
   secret,
   token,
   url,
@@ -41,7 +63,9 @@ const newAgent = (token) => createAgent({
   log,
 });
 
-log(`agent ${AGENT_VERSION} start: every ${pollMs / 1000}s, read-only (HTTP GET of fixed paths; CGMiner API port 4028: ${ALLOWED_COMMANDS.join(', ')})`);
+log(`agent ${AGENT_VERSION} start: every ${pollMs / 1000}s, read-only (HTTP GET of fixed paths; CGMiner API port 4028: ${ALLOWED_COMMANDS.join(', ')}; fallback pools: TCP connect only, nothing sent)`);
+if (relayOn.length) log(`LAN relay for the server: ${relayOn.join(', ')} (GET of fixed paths, only the fields the server reads)`);
+if (netdiffOn.length) log(`network difficulty from: ${netdiffOn.join(', ')} (node RPC: ${RPC_METHODS.join(', ')}, loopback only)`);
 let agent = null;
 let agentToken = null;
 let tokenSource = null;
