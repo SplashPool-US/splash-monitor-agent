@@ -17,7 +17,7 @@ import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 import { createPoolAppDetector } from './poolapps.mjs';
 
-export const AGENT_VERSION = '1.10.1';
+export const AGENT_VERSION = '1.10.2';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;

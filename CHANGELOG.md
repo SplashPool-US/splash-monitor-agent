@@ -3,6 +3,13 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.10.2] - 2026-12-04
+
+The pool app detection text on the agent's page now says everything it sends, matching Monitor's Setup page and privacy policy.
+
+### Changed
+- The agent's page now says that pool app detection also sends the local address and port your miners already use, as Monitor's Setup page and privacy policy do.
+
 ## [1.10.1] - 2026-12-04
 
 Clearer first setup: once the agent connects, its page tells you what to do next.
@@ -200,6 +207,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.10.2]: https://monitor.splashpool.us/changelog#agent-v1.10.2
 [1.10.1]: https://monitor.splashpool.us/changelog#agent-v1.10.1
 [1.10.0]: https://monitor.splashpool.us/changelog#agent-v1.10.0
 [1.9.2]: https://monitor.splashpool.us/changelog#agent-v1.9.2

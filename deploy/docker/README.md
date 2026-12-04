@@ -32,7 +32,7 @@ docker volume create splash-monitor-agent
 docker run -d --name splash-monitor-agent --restart unless-stopped \
   --network host --env-file agent.env \
   -v splash-monitor-agent:/data --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/splashpool-us/splash-monitor-agent:1.10.1
+  ghcr.io/splashpool-us/splash-monitor-agent:1.10.2
 ```
 
 ## Why host networking (`network_mode: host` / `--network host`)
