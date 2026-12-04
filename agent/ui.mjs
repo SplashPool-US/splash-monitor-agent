@@ -80,7 +80,7 @@ export function createUiServer(o) {
     if (!tok.token) state = ['', 'Not connected yet', 'Paste an agent token below to start.'];
     else if (!st || !fresh) state = ['bad', 'The agent isn’t running', st ? `Its last update was ${ago(t - st.updatedAt)}. Restart the app; if this stays, check its logs.` : 'It hasn’t started yet. If this stays for more than a minute, restart the app.'];
     else if (!pickedUp || !st.lastPost) state = ['', 'Starting…', 'The agent is looking for miners on your network. The first report takes up to a minute.'];
-    else if (st.lastPost.ok) state = ['ok', 'Reporting to Monitor', `Last report ${ago(t - st.lastPost.at)}.`];
+    else if (st.lastPost.ok) state = ['ok', 'Connected', `Last report ${ago(t - st.lastPost.at)}.`];
     else if (st.lastPost.status === 401) state = ['bad', 'Monitor didn’t accept this token', 'It may have been rotated or the agent deleted. Create a new token on Monitor’s Setup page (or use “Rotate token” on the dashboard) and paste it below.'];
     else state = ['bad', 'The last report failed', `${st.lastPost.status ? `HTTP ${st.lastPost.status}: ` : ''}${st.lastPost.error || 'no answer from Monitor'}. The agent keeps trying every minute.`];
 
@@ -109,7 +109,7 @@ export function createUiServer(o) {
     } else if (!tok.token) {
       tokenSection = `<div class="card"><ol>
 <li>Sign in at <a href="${monitor}/setup" target="_blank" rel="noreferrer">${esc(new URL(monitor).host)}</a> and open <b>Setup</b>.</li>
-<li>Under “Create an agent token”, type a name (for example “Umbrel”) and press “Add a local agent” (or “Add another agent”). The token is shown once.</li>
+<li>At the top, type a name (for example “Umbrel”) and press “Add a local agent” (or “Add another agent” further down). The token is shown once.</li>
 <li>Copy it and paste it here.</li></ol>${form('Agent token')}</div>`;
     } else {
       tokenSection = `<p class="muted">A token is saved on this device. It isn’t shown again.</p>
@@ -123,7 +123,7 @@ export function createUiServer(o) {
 <h1>💧 Splash Monitor Agent</h1>
 <p class="muted">Finds the miners on your home network, reads them once a minute and reports to <a href="${monitor}/dashboard" target="_blank" rel="noreferrer">your Monitor dashboard</a>. Read-only: it never logs in to a miner or changes anything.</p>
 ${msg}
-<div class="card ${state[0]}"><b>${esc(state[1])}</b><br><span>${esc(state[2])}</span></div>
+<div class="card ${state[0]}"><b>${esc(state[1])}</b>${state[0] === 'ok' ? `. Go back to <a href="${monitor}/setup" target="_blank" rel="noreferrer">${esc(new URL(monitor).host)}</a> to add your miners.` : ''}<br><span>${esc(state[2])}</span></div>
 ${containerWarn}
 ${rows.length ? `<div class="card">${rows.map(([k, v]) => `<div class="row"><span class="muted">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
 <h2>Agent token</h2>

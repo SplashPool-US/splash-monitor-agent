@@ -3,6 +3,13 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.10.1] - 2026-12-04
+
+Clearer first setup: once the agent connects, its page tells you what to do next.
+
+### Changed
+- After the agent connects, its page says "Connected" with a link back to Monitor, where you add the miners it found. The steps for getting a token now match Monitor's new Setup page.
+
 ## [1.10.0] - 2026-12-04
 
 The agent now recognises the pool app your miners point at when it runs on your home network, such as Public Pool or a DATUM gateway, so Monitor can label it for you. It's on by default and you can turn it off.
@@ -40,6 +47,8 @@ Fallback checks are smarter: Monitor tells you when a miner has no real backup p
 - A "No real fallback configured" notice when a miner's fallback is the same pool as its main one.
 
 ### Changed
+- Pools on your home network: each address and port is now its own group, named after the app the agent recognised there (for example "Splash Pool" or "DATUM gateway"), or "Pool at <address>:<port>" until you name it. Before, every pool on the same machine shared one "Local node" group.
+- The Setup page no longer needs a "Go to your dashboard" link at the end: the guide and "Add all" take you there.
 - Fallback suggestions name a public pool, and fallbacks on the same server as the main pool are labelled.
 
 ### Fixed
@@ -53,6 +62,8 @@ Monitor now warns you when a miner's fallback pool stops answering, so you find 
 - An alert when a miner's fallback pool hasn't answered for 30 minutes.
 
 ### Changed
+- Pools on your home network: each address and port is now its own group, named after the app the agent recognised there (for example "Splash Pool" or "DATUM gateway"), or "Pool at <address>:<port>" until you name it. Before, every pool on the same machine shared one "Local node" group.
+- The Setup page no longer needs a "Go to your dashboard" link at the end: the guide and "Add all" take you there.
 - The agent finds AxeDGB by what it is, not only by the address you gave it.
 
 ## [1.7.1] - 2026-12-01
@@ -75,6 +86,8 @@ Block detection works on more pools and coins, using public network difficulty f
 - Block detection status on each worker, with the reason when it's off or paused.
 
 ### Changed
+- Pools on your home network: each address and port is now its own group, named after the app the agent recognised there (for example "Splash Pool" or "DATUM gateway"), or "Pool at <address>:<port>" until you name it. Before, every pool on the same machine shared one "Local node" group.
+- The Setup page no longer needs a "Go to your dashboard" link at the end: the guide and "Add all" take you there.
 - DigiByte difficulty is tracked per algorithm.
 
 ## [1.6.0] - 2026-12-01
@@ -85,6 +98,8 @@ Monitor emails you when one of your miners finds a block, one email per block. G
 - Block-found emails, detected from your miner's best share, with a separate setting for testnet blocks.
 
 ### Changed
+- Pools on your home network: each address and port is now its own group, named after the app the agent recognised there (for example "Splash Pool" or "DATUM gateway"), or "Pool at <address>:<port>" until you name it. Before, every pool on the same machine shared one "Local node" group.
+- The Setup page no longer needs a "Go to your dashboard" link at the end: the guide and "Add all" take you there.
 - Goldshell miners show the algorithm set on the miner (a KD5 can mine either).
 - Miners that send incomplete data still appear on the dashboard.
 
@@ -117,6 +132,8 @@ The agent is now an Umbrel app, installable from the Splash Pool community app s
 - The agent's source code, published under the MIT license.
 
 ### Changed
+- Pools on your home network: each address and port is now its own group, named after the app the agent recognised there (for example "Splash Pool" or "DATUM gateway"), or "Pool at <address>:<port>" until you name it. Before, every pool on the same machine shared one "Local node" group.
+- The Setup page no longer needs a "Go to your dashboard" link at the end: the guide and "Add all" take you there.
 - The Terms say Monitor is in open beta, limited to the first 100 accounts.
 
 ## [1.3.0] - 2026-11-30
@@ -133,6 +150,8 @@ Monitor works on your phone and installs like an app. Setup is self-serve: sign 
 - Rotate your agent token from the dashboard if it leaks.
 
 ### Changed
+- Pools on your home network: each address and port is now its own group, named after the app the agent recognised there (for example "Splash Pool" or "DATUM gateway"), or "Pool at <address>:<port>" until you name it. Before, every pool on the same machine shared one "Local node" group.
+- The Setup page no longer needs a "Go to your dashboard" link at the end: the guide and "Add all" take you there.
 - A wider dashboard on desktop, so worker tables fit.
 
 ### Fixed
@@ -169,6 +188,8 @@ Monitor uses a small agent on your home network that finds your miners and reads
 - Config check: wrong port or network, Stratum V2 authority key, payout address type.
 
 ### Changed
+- Pools on your home network: each address and port is now its own group, named after the app the agent recognised there (for example "Splash Pool" or "DATUM gateway"), or "Pool at <address>:<port>" until you name it. Before, every pool on the same machine shared one "Local node" group.
+- The Setup page no longer needs a "Go to your dashboard" link at the end: the guide and "Add all" take you there.
 - The fallback "all clear" email says when a fallback was set to the main pool.
 
 ## [0.1.0] - 2026-11-29
@@ -179,6 +200,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.10.1]: https://monitor.splashpool.us/changelog#agent-v1.10.1
 [1.10.0]: https://monitor.splashpool.us/changelog#agent-v1.10.0
 [1.9.2]: https://monitor.splashpool.us/changelog#agent-v1.9.2
 [1.9.1]: https://monitor.splashpool.us/changelog#agent-v1.9.1
