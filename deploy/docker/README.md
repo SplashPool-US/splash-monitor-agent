@@ -32,7 +32,7 @@ docker volume create splash-monitor-agent
 docker run -d --name splash-monitor-agent --restart unless-stopped \
   --network host --env-file agent.env \
   -v splash-monitor-agent:/data --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/splashpool-us/splash-monitor-agent:1.9.2
+  ghcr.io/splashpool-us/splash-monitor-agent:1.10.0
 ```
 
 ## Why host networking (`network_mode: host` / `--network host`)
@@ -57,6 +57,7 @@ AGENT_SUBNETS=192.168.1.0/24   # in agent.env; use your own network
 | `AGENT_SUBNETS` | auto | comma-separated private networks, /22 to /32 |
 | `AGENT_POLL_SECONDS` | 60 | how often to read the miners (min 30) |
 | `AGENT_SCAN_MINUTES` | 30 | how often to look for new miners (min 5) |
+| `AGENT_DETECT_POOLS` | on | `off` turns pool app detection off (fixed status pages of pool apps on your network; only type, version and role are sent) |
 | `AGENT_URL` | https://monitor.splashpool.us | |
 
 ## Updating and removing

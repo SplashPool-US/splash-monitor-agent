@@ -2,13 +2,14 @@
 // whether the agent is reporting. Used by the Umbrel app (behind Umbrel's login), runs next to the agent
 // and shares its state folder. Never shows the token, never talks to miners. No dependencies.
 // Env: UI_PORT (8080), UI_HOST (0.0.0.0), AGENT_STATE_DIR (/data), AGENT_TOKEN_FILE (<state dir>/token),
-// AGENT_URL (the Monitor, for links), AGENT_TOKEN (if set, the token comes from the environment instead).
+// AGENT_URL (the Monitor, for links), AGENT_TOKEN (if set, the token comes from the environment instead),
+// AGENT_DETECT_POOLS (if set, pool app detection is fixed by the environment; else the switch on this page decides).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { cleanToken, loadToken, saveToken, removeToken, readStatus } from './statefile.mjs';
+import { cleanToken, loadToken, saveToken, removeToken, readStatus, readSettings, saveSettings, envDetectPools } from './statefile.mjs';
 
 const MAX_BODY = 4096;
 const STALE_MS = 3 * 60 * 1000; // the agent writes its status at least once a minute
@@ -27,6 +28,9 @@ const MESSAGES = {
   removed: ['ok', 'Token removed. The agent has stopped reporting.'],
   bad: ['bad', 'That doesn’t look like an agent token. It starts with smagent_ and is shown once when you create it on Monitor’s Setup page.'],
   env: ['bad', 'The token is set in the environment (AGENT_TOKEN), so it can’t be changed here.'],
+  detect_on: ['ok', 'Pool app detection is on. The agent checks within a minute.'],
+  detect_off: ['ok', 'Pool app detection is off. Monitor deletes what it detected at the agent’s next report.'],
+  detect_env: ['bad', 'Pool app detection is set in the environment (AGENT_DETECT_POOLS), so it can’t be changed here.'],
 };
 
 const SCRIPT = `// Refresh the status every 15 s unless the user is typing.
@@ -52,7 +56,7 @@ button.link{background:none;color:var(--bad);padding:0;margin:0;font-weight:500}
 .mono{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}`;
 
 /**
- * @param {{stateDir: string, tokenFile?: string, monitorUrl?: string, envToken?: string, now?: () => number}} o
+ * @param {{stateDir: string, tokenFile?: string, monitorUrl?: string, envToken?: string, envDetect?: string, now?: () => number}} o
  * @returns {http.Server}
  */
 export function createUiServer(o) {
@@ -61,6 +65,7 @@ export function createUiServer(o) {
   const now = o.now ?? Date.now;
   const csrf = crypto.randomBytes(32).toString('hex'); // per process; a form from before a restart is refused
   const envSet = () => !!(o.envToken || '').trim();
+  const envDetect = () => envDetectPools(o.envDetect);
 
   function view(msgKey) {
     const tok = loadToken({ envToken: o.envToken, file: tokenFile });
@@ -123,7 +128,23 @@ ${containerWarn}
 ${rows.length ? `<div class="card">${rows.map(([k, v]) => `<div class="row"><span class="muted">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
 <h2>Agent token</h2>
 ${tokenSection}
+${detectSection()}
 </main></body></html>`;
+  }
+
+  /** Pool app detection switch (agent/poolapps.mjs). */
+  function detectSection() {
+    const fixed = envDetect();
+    const on = fixed ?? readSettings(o.stateDir).detectPools;
+    const what = `<p class="muted">When your miners point at a pool, gateway or proxy on your home network, the agent reads a few fixed status
+pages there (for example Public Pool’s <span class="mono">/api/info</span> or a DATUM gateway’s <span class="mono">/stats.json</span>) to recognise
+it, and tells Monitor only what it is, its version and its role. It never logs in and never sends payout addresses, shares or worker names.</p>`;
+    const control = fixed != null
+      ? `<p class="muted">Set in the environment (<span class="mono">AGENT_DETECT_POOLS</span>). Change it there.</p>`
+      : `<form method="post" action="/settings"><input type="hidden" name="csrf" value="${csrf}">
+<input type="hidden" name="detectPools" value="${on ? 'off' : 'on'}">
+<button type="submit"${on ? ' class="link"' : ''}>${on ? 'Turn pool app detection off' : 'Turn pool app detection on'}</button></form>`;
+    return `<h2>Pool app detection</h2><div class="card"><div class="row"><span class="muted">Status</span><span>${on ? 'On' : 'Off'}</span></div>${what}${control}</div>`;
   }
 
   const headers = (type) => ({
@@ -163,7 +184,7 @@ ${tokenSection}
       if (u.pathname === '/healthz') return send(res, 200, 'text/plain', 'ok');
       return send(res, 404, 'text/plain', 'not found');
     }
-    if (req.method !== 'POST' || (u.pathname !== '/token' && u.pathname !== '/token/remove')) return send(res, 404, 'text/plain', 'not found');
+    if (req.method !== 'POST' || !['/token', '/token/remove', '/settings'].includes(u.pathname)) return send(res, 404, 'text/plain', 'not found');
     if (Number(req.headers['content-length'] || 0) > MAX_BODY) { res.setHeader('connection', 'close'); return send(res, 413, 'text/plain', 'too large'); }
     let raw = ''; let tooBig = false;
     req.setEncoding('utf8');
@@ -176,6 +197,13 @@ ${tokenSection}
       const want = Buffer.from(csrf);
       if (!sameOrigin(req) || given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
         return send(res, 403, 'text/plain', 'This page expired. Go back, reload it and try again.');
+      }
+      if (u.pathname === '/settings') {
+        if (envDetect() != null) return redirect(res, 'detect_env');
+        const v = String(f.get('detectPools') || '');
+        if (v !== 'on' && v !== 'off') return redirect(res, '');
+        try { saveSettings(o.stateDir, { detectPools: v === 'on' }); } catch { return send(res, 500, 'text/plain', 'Could not save the setting: the data folder is not writable.'); }
+        return redirect(res, v === 'on' ? 'detect_on' : 'detect_off');
       }
       if (envSet()) return redirect(res, 'env');
       try {
@@ -196,7 +224,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const stateDir = process.env.AGENT_STATE_DIR || '/data';
   const port = Number(process.env.UI_PORT || 8080);
   const host = process.env.UI_HOST || '0.0.0.0';
-  const server = createUiServer({ stateDir, tokenFile: process.env.AGENT_TOKEN_FILE || '', monitorUrl: process.env.AGENT_URL, envToken: process.env.AGENT_TOKEN });
+  const server = createUiServer({ stateDir, tokenFile: process.env.AGENT_TOKEN_FILE || '', monitorUrl: process.env.AGENT_URL, envToken: process.env.AGENT_TOKEN, envDetect: process.env.AGENT_DETECT_POOLS });
   server.listen(port, host, () => console.log(`${new Date().toISOString()} agent settings page on http://${host}:${port}`));
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { server.close(); process.exit(0); });
 }

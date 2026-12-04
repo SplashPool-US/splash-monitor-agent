@@ -57,3 +57,35 @@ export function writeStatus(dir, status) {
 export function readStatus(dir) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')); } catch { return null; }
 }
+
+/**
+ * User settings from the settings page (settings.json in the state folder). Today only detectPools (pool app
+ * detection, agent/poolapps.mjs): on unless set to false here or AGENT_DETECT_POOLS=off in the environment
+ * (the environment wins; the page then says so).
+ */
+export function readSettings(dir) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
+    return { detectPools: j?.detectPools !== false };
+  } catch {
+    return { detectPools: true };
+  }
+}
+
+export function saveSettings(dir, settings) {
+  writeAtomic(path.join(dir, 'settings.json'), JSON.stringify({ detectPools: settings.detectPools !== false }));
+}
+
+/** AGENT_DETECT_POOLS: 'off' (or false/0/no) turns detection off, 'on' turns it on; anything else: not set. */
+export function envDetectPools(v) {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (['off', 'false', '0', 'no'].includes(s)) return false;
+  if (['on', 'true', '1', 'yes'].includes(s)) return true;
+  return null;
+}
+
+/** Whether pool app detection is on: the environment if set, else the settings page. */
+export function detectPoolsOn(dir, envValue) {
+  const e = envDetectPools(envValue);
+  return e ?? readSettings(dir).detectPools;
+}

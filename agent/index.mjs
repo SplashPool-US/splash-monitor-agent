@@ -10,6 +10,8 @@
 // (AxeDGB's UI: a hint, or "auto"; the agent finds AxeDGB by identity), NETDIFF_DATUM_URL (DATUM's dashboard). LAN/loopback only.
 // Optional (1.9+, operator only), LAN relay for a server off the LAN: RELAY_SPLASH_URL, RELAY_TESTNET_URL, RELAY_DATUM_URL
 // (LAN/loopback), RELAY_AXEDGB=on (found by identity like NETDIFF_AXEDGB_URL). Read-only GETs, see agent/relay.mjs.
+// AGENT_DETECT_POOLS (1.10+): "off" turns pool app detection off (agent/poolapps.mjs; else the settings page decides,
+// default on).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -17,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { createAgent, AGENT_VERSION } from './agent.mjs';
 import { ALLOWED_COMMANDS } from './cgminer.mjs';
 import { RPC_METHODS } from './netsource.mjs';
-import { loadToken, writeStatus } from './statefile.mjs';
+import { loadToken, writeStatus, detectPoolsOn, envDetectPools } from './statefile.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
@@ -60,10 +62,12 @@ const newAgent = (token) => createAgent({
   url,
   subnets: process.env.AGENT_SUBNETS || '',
   scanEveryMs: Math.max(5, Number(process.env.AGENT_SCAN_MINUTES || 30)) * 60 * 1000,
+  detectPools: () => detectPoolsOn(stateDir, env.AGENT_DETECT_POOLS),
   log,
 });
 
 log(`agent ${AGENT_VERSION} start: every ${pollMs / 1000}s, read-only (HTTP GET of fixed paths; CGMiner API port 4028: ${ALLOWED_COMMANDS.join(', ')}; fallback pools: TCP connect only, nothing sent)`);
+log(`pool app detection: ${detectPoolsOn(stateDir, env.AGENT_DETECT_POOLS) ? 'on' : 'off'}${envDetectPools(env.AGENT_DETECT_POOLS) != null ? ' (AGENT_DETECT_POOLS)' : ''} (GET of fixed status pages on home-network pool hosts your miners use; only type, version and role are sent)`);
 if (relayOn.length) log(`LAN relay for the server: ${relayOn.join(', ')} (GET of fixed paths, only the fields the server reads)`);
 if (netdiffOn.length) log(`network difficulty from: ${netdiffOn.join(', ')} (node RPC: ${RPC_METHODS.join(', ')}, loopback only)`);
 let agent = null;

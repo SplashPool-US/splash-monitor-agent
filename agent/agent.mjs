@@ -15,8 +15,9 @@ import { scrubSample } from './scrub.mjs';
 import { collectNetDiff, findAxeDgbUi, isAxeDgbUi, AXEDGB_AUTO_BASE } from './netsource.mjs';
 import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
+import { createPoolAppDetector } from './poolapps.mjs';
 
-export const AGENT_VERSION = '1.9.2';
+export const AGENT_VERSION = '1.10.0';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
@@ -41,7 +42,11 @@ export function deviceKeyFor(secret, info, ip) {
  *   fetchImpl?: typeof fetch, subnetPicker?: typeof pickSubnets, log?: Function, now?: () => number,
  *   netdiff?: {btcRpc?: {url, conf}|null, tbtcRpc?: {url, conf}|null, axedgbUi?: string|null, datumUrl?: string|null}|null,
  *   readFile?: (f: string) => string, poolCheck?: ((readings: object[]) => Promise<object[]>)|null,
- *   relay?: {splash?: string|null, testnet?: string|null, datum?: string|null, axedgb?: boolean}|null}} o
+ *   relay?: {splash?: string|null, testnet?: string|null, datum?: string|null, axedgb?: boolean}|null,
+ *   detectPools?: () => boolean, poolApps?: ReturnType<typeof createPoolAppDetector>|null}} o
+ *   detectPools / poolApps (1.10+): pool app detection (agent/poolapps.mjs), on unless detectPools() says off. Read-only
+ *   GETs of fixed status pages on home-network pool hosts the miners point at; only type, version and role are sent.
+ *   Off in tests unless poolApps is injected.
  *   relay (1.9+, optional, operator only): read the operator's pool apps for a server that runs off the LAN
  *   (agent/relay.mjs: GET of allowlisted paths, cut down to the fields the server reads). AxeDGB via the same
  *   identity check as netdiff (NETDIFF_AXEDGB_URL hint, else "auto").
@@ -61,6 +66,9 @@ export function createAgent(o) {
   const goldshell = o.getGoldshellStatus !== undefined ? o.getGoldshellStatus : injected ? async () => null : netGoldshell;
   const poolCheck = o.poolCheck !== undefined ? o.poolCheck : injected ? null : createPoolChecker({ now: () => (o.now ? o.now() : Date.now()) });
   const fetchImpl = o.fetchImpl ?? fetch;
+  const poolApps = o.poolApps !== undefined ? o.poolApps : injected ? null : createPoolAppDetector({ now: () => (o.now ? o.now() : Date.now()) });
+  const detectPools = o.detectPools ?? (() => true);
+  let detectWasOn = null; // last state seen, to tell Monitor once when detection is turned off
   const picker = o.subnetPicker ?? pickSubnets;
   const log = o.log ?? (() => {});
   const now = o.now ?? Date.now;
@@ -285,8 +293,9 @@ export function createAgent(o) {
     ? createRelay(o.relay, { fetchImpl, now, log, resolveAxeUi: () => resolveAxeDgb((m) => { const k = m.split(':')[0]; if (netLogged.get(k) !== m) { netLogged.set(k, m); log(m); } }) })
     : null;
 
-  async function post(readings, checkins, samples, netdiff = null, poolChecks = [], relayEntries = []) {
+  async function post(readings, checkins, samples, netdiff = null, poolChecks = [], relayEntries = [], apps = null) {
     const body = { v: 1, agent: { version: AGENT_VERSION }, readings, found: [...found.values()], checkins };
+    if (apps) body.poolApps = apps;
     if (netReport) body.net = netReport;
     if (netdiff) body.netdiff = netdiff;
     if (poolChecks.length) body.poolChecks = poolChecks;
@@ -335,12 +344,25 @@ export function createAgent(o) {
     if (poolCheck) { try { poolChecks = await poolCheck(readings); } catch (e) { log(`fallback pool check: ${e?.message || e}`); } }
     let relayEntries = [];
     if (relay) { try { relayEntries = await relay.run(); } catch (e) { log(`relay: ${e?.message || e}`); } }
-    const res = await post(readings, [...scanCheckins, ...checkins], samples, await readNetDiff(), poolChecks, relayEntries);
+    let apps = null;
+    if (poolApps) {
+      const on = !!detectPools();
+      if (!on) {
+        if (detectWasOn !== false) { apps = { off: true }; poolApps.reset(); log('pool app detection: off'); }
+      } else {
+        if (detectWasOn === false) log('pool app detection: on');
+        try { apps = await poolApps.detect(readings); } catch (e) { log(`pool app detection: ${e?.message || e}`); }
+      }
+      detectWasOn = on;
+    }
+    const res = await post(readings, [...scanCheckins, ...checkins], samples, await readNetDiff(), poolChecks, relayEntries, apps);
+    if (!res.ok && apps && !apps.off) poolApps.reset(); // not delivered: detect again next cycle
+    if (!res.ok && apps?.off) detectWasOn = null; // tell Monitor again next time
     return { ...res, scanned: due, readings: readings.length };
   }
 
   /** A summary for the settings page; no token, no addresses of miners. */
-  const state = () => ({ lastScan, containerOnly: !!netReport, miners: devices.size });
+  const state = () => ({ lastScan, containerOnly: !!netReport, miners: devices.size, detectPools: poolApps ? !!detectPools() : false });
 
   return { scan, poll, post, cycle, state, devices, found: () => found };
 }

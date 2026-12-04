@@ -3,6 +3,14 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.10.0] - 2026-12-04
+
+The agent now recognises the pool app your miners point at when it runs on your home network, such as Public Pool or a DATUM gateway, so Monitor can label it for you. It's on by default and you can turn it off.
+
+### Added
+- Pool app detection: when a miner's pool address is on your home network, the agent reads a few fixed status pages there (those of Public Pool, a DATUM gateway, AxeDGB and Splash Pool) to recognise the app. It tells Monitor only what it is, its version and its role (pool, gateway or proxy). It never logs in, never connects to a stratum port, and never sends logins, payout addresses, shares or worker names. Public pools on the internet are never checked.
+- An on/off switch for pool app detection on the agent's settings page in the Umbrel app. Docker and script installs can turn it off in the agent's settings file; the install guide shows how.
+
 ## [1.9.2] - 2026-12-03
 
 One miner reporting a nonsense error rate no longer stops Monitor from hearing about all of your miners.
@@ -171,6 +179,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.10.0]: https://monitor.splashpool.us/changelog#agent-v1.10.0
 [1.9.2]: https://monitor.splashpool.us/changelog#agent-v1.9.2
 [1.9.1]: https://monitor.splashpool.us/changelog#agent-v1.9.1
 [1.9.0]: https://monitor.splashpool.us/changelog#v1.9.0

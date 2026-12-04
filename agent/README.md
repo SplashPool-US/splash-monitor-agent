@@ -33,6 +33,7 @@ AGENT_TOKEN=smagent_... AGENT_URL=https://monitor.splashpool.us node agent/index
 | `AGENT_STATE_DIR` | `./data/agent` | Where the device-key secret, `status.json` and `heartbeat` are kept. |
 | `AGENT_POLL_SECONDS` | `60` | |
 | `AGENT_SCAN_MINUTES` | `30` | How often to look for new miners. |
+| `AGENT_DETECT_POOLS` | `on` | `off` turns pool app detection off: the agent then never reads the status pages of pool apps on your network (see below). |
 
 ## Network difficulty from your own nodes (optional, 1.7+)
 
@@ -56,6 +57,27 @@ Every 10 minutes the agent opens a plain TCP connection to each miner's fallback
 port set on the miner) and closes it at once. Nothing is sent: no Stratum, no login, no shares. If a
 fallback stops answering for 30 minutes, the Monitor tells you, since that miner would stop mining
 if its primary pool dropped. The fallback is not checked when it's the same as the primary.
+
+## Pool app detection (1.10+, on unless turned off)
+
+When a miner's pool address (primary or fallback, from the miner's own settings) is on your home network, the agent
+recognises the app there with read-only GETs of a fixed list, at most every 30 minutes per address
+(`agent/poolapps.mjs`):
+
+| Port | Path | Recognises |
+|---|---|---|
+| 3334 | `/api/site/poolstats` | Splash Pool (tells it apart from stock Public Pool) |
+| 3338 | `/api/site/poolstats` | Splash Pool testnet |
+| 3334 | `/api/info` | Public Pool |
+| 2019 | `/api/info` | Public Pool (Umbrel app) |
+| 7152 | `/stats.json` | DATUM gateway |
+| 3000 | `/api/about` | AxeDGB (its `Server` header) |
+
+When the pool address is the machine the agent runs on, the same paths are also tried on `127.0.0.1`. No redirects,
+no logins, no stratum connection, nothing to public addresses. Replies are only matched and then dropped; Monitor gets
+only `{host, port, type, version, role}` per pool address (the host and port are the ones the miners already report).
+Turn it off with `AGENT_DETECT_POOLS=off`, or with the switch on the settings page (Umbrel app); Monitor then deletes
+what it detected.
 
 ## LAN relay for a server off your network (optional, 1.9+, operator only)
 
