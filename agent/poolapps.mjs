@@ -7,7 +7,7 @@
 //     No stratum: nothing is ever sent to a stratum port.
 //   - A reply is only matched against the checks below and then dropped. What goes to Monitor is, per pool address on
 //     the home network: the app (type), its version when it states one, and its role, with the host and port the
-//     miners already report. Never logins, payout addresses, shares, worker names or other miners' data (Public Pool's
+//     miners already report; for Splash Proxy also the pool it forwards to (host and port, from its status page). Never logins, payout addresses, shares, worker names or other miners' data (Public Pool's
 //     /api/info lists other miners: it is read only to recognise the app).
 //   - Each host at most every DETECT_EVERY_MS.
 // No dependencies.
@@ -29,6 +29,7 @@ export const MAX_APPS = 20;
  *   2019 /api/info            Public Pool, Umbrel app (stratum 2018; the app's /api is open without Umbrel's login)
  *   7152 /stats.json          DATUM gateway (its dashboard)
  *   3000 /api/about           AxeDGB (its UI, identified by its Server header)
+ *   34256 /status             Splash Proxy 0.2+ (its own status page: app, version, role, upstream pool)
  */
 export const PROBES = Object.freeze([
   Object.freeze({ id: 'splash', port: 3334, path: '/api/site/poolstats' }),
@@ -37,6 +38,7 @@ export const PROBES = Object.freeze([
   Object.freeze({ id: 'public-pool-umbrel', port: 2019, path: '/api/info' }),
   Object.freeze({ id: 'datum', port: 7152, path: '/stats.json' }),
   Object.freeze({ id: 'axedgb', port: 3000, path: '/api/about' }),
+  Object.freeze({ id: 'splash-proxy', port: 34256, path: '/status' }),
 ]);
 
 /** App types the agent can report, their role (Monitor's node types) and the stratum ports each one serves. */
@@ -47,6 +49,7 @@ export const APPS = Object.freeze({
   'public-pool-umbrel': { role: 'solo_pool', ports: [2018], type: 'public-pool' },
   datum: { role: 'gateway', ports: [23334] },
   axedgb: { role: 'solo_pool', ports: [5678, 5679] },
+  'splash-proxy': { role: 'proxy', ports: [34255] },
 });
 
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,23}$/;
@@ -55,10 +58,17 @@ const cleanVersion = (v) => {
   return VERSION_RE.test(s) ? s : null;
 };
 const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+/** Splash Proxy's upstream pool, {host, port}, or null when it isn't a plain host name or address and port. */
+function cleanUpstream(u) {
+  if (!isObj(u)) return null;
+  const host = typeof u.host === 'string' ? u.host.trim().toLowerCase() : '';
+  if (!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) || !Number.isInteger(u.port) || u.port < 1 || u.port > 65535) return null;
+  return { host, port: u.port };
+}
 
 /**
  * Match one probe's reply. Pure. reply: {status, server, json} (json null when the body isn't JSON).
- * @returns {{app: string, version: string|null}|null}
+ * @returns {{app: string, version: string|null, upstream?: {host: string, port: number}|null}|null}
  */
 export function matchProbe(id, reply) {
   if (!reply || reply.status !== 200) return null;
@@ -76,6 +86,10 @@ export function matchProbe(id, reply) {
   if (id === 'datum') {
     if (!isObj(j) || typeof j.version !== 'string' || !('stratum' in j) || !('pool_host' in j)) return null;
     return { app: 'datum', version: cleanVersion(j.version) };
+  }
+  if (id === 'splash-proxy') {
+    if (!isObj(j) || j.app !== 'Splash Proxy' || j.role !== 'proxy') return null;
+    return { app: 'splash-proxy', version: cleanVersion(j.version), upstream: cleanUpstream(j.upstream) };
   }
   if (id === 'axedgb') {
     const m = /^willitmod-dev-dgb\/(\S+)/i.exec(String(reply.server ?? ''));
@@ -176,7 +190,7 @@ export function toReport(results) {
     for (const f of found) {
       const a = APPS[f.app];
       if (!a) continue;
-      for (const port of a.ports) apps.push({ host, port, type: a.type ?? f.app, version: f.version, role: a.role });
+      for (const port of a.ports) apps.push({ host, port, type: a.type ?? f.app, version: f.version, role: a.role, ...(f.upstream ? { upstream: f.upstream } : {}) });
     }
   }
   return { hosts, apps: apps.slice(0, MAX_APPS) };

@@ -3,6 +3,13 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.11.0] - 2026-12-04
+
+The agent now recognises Splash Proxy on your home network, so Monitor names its group and shows the pool it forwards to.
+
+### Added
+- Pool app detection recognises Splash Proxy 0.2 and later from its own read-only status page. Besides what it is, its version and its role, the agent tells Monitor the pool the proxy forwards to, as the proxy's status page states it. Nothing about the miners behind the proxy is read or sent.
+
 ## [1.10.2] - 2026-12-04
 
 The pool app detection text on the agent's page now says everything it sends, matching Monitor's Setup page and privacy policy.
@@ -207,6 +214,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.11.0]: https://monitor.splashpool.us/changelog#agent-v1.11.0
 [1.10.2]: https://monitor.splashpool.us/changelog#agent-v1.10.2
 [1.10.1]: https://monitor.splashpool.us/changelog#agent-v1.10.1
 [1.10.0]: https://monitor.splashpool.us/changelog#agent-v1.10.0

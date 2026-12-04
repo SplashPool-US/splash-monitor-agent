@@ -138,7 +138,7 @@ ${detectSection()}
     const on = fixed ?? readSettings(o.stateDir).detectPools;
     const what = `<p class="muted">When your miners point at a pool, gateway or proxy on your home network, the agent reads a few fixed status
 pages there (for example Public Pool’s <span class="mono">/api/info</span> or a DATUM gateway’s <span class="mono">/stats.json</span>) to recognise
-it, and tells Monitor only what it is, its version and its role, with the local address and port your miners already use. It never logs in and never sends payout addresses, shares or worker names.</p>`;
+it, and tells Monitor only what it is, its version and its role, with the local address and port your miners already use (for Splash Proxy, also the pool it forwards to). It never logs in and never sends payout addresses, shares or worker names.</p>`;
     const control = fixed != null
       ? `<p class="muted">Set in the environment (<span class="mono">AGENT_DETECT_POOLS</span>). Change it there.</p>`
       : `<form method="post" action="/settings"><input type="hidden" name="csrf" value="${csrf}">

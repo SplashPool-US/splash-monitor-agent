@@ -72,10 +72,12 @@ recognises the app there with read-only GETs of a fixed list, at most every 30 m
 | 2019 | `/api/info` | Public Pool (Umbrel app) |
 | 7152 | `/stats.json` | DATUM gateway |
 | 3000 | `/api/about` | AxeDGB (its `Server` header) |
+| 34256 | `/status` | Splash Proxy 0.2+ (its own status page) |
 
 When the pool address is the machine the agent runs on, the same paths are also tried on `127.0.0.1`. No redirects,
 no logins, no stratum connection, nothing to public addresses. Replies are only matched and then dropped; Monitor gets
-only `{host, port, type, version, role}` per pool address (the host and port are the ones the miners already report).
+only `{host, port, type, version, role}` per pool address (the host and port are the ones the miners already report),
+and for Splash Proxy also `upstream: {host, port}`, the pool it forwards to, as its status page states it.
 Turn it off with `AGENT_DETECT_POOLS=off`, or with the switch on the settings page (Umbrel app); Monitor then deletes
 what it detected.
 
