@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { createAgent, AGENT_VERSION } from './agent.mjs';
 import { ALLOWED_COMMANDS } from './cgminer.mjs';
 import { RPC_METHODS } from './netsource.mjs';
-import { loadToken, writeStatus, detectPoolsOn, envDetectPools } from './statefile.mjs';
+import { loadToken, writeStatus, detectPoolsOn, envDetectPools, tokenId } from './statefile.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
@@ -87,7 +87,7 @@ let stopping = false;
 let timer = null;
 
 const status = (extra = {}) => writeStatus(stateDir, {
-  version: AGENT_VERSION, url, tokenSource, startedAt, connectedAt, waitingForToken: !agent, lastPost, ...(agent ? agent.state() : {}), ...extra,
+  version: AGENT_VERSION, url, tokenSource, tokenId: tokenId(agentToken), startedAt, connectedAt, waitingForToken: !agent, lastPost, ...(agent ? agent.state() : {}), ...extra,
 });
 
 async function tick() {

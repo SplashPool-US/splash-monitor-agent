@@ -3,6 +3,14 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.11.2] - 2026-12-04
+
+Fixes the agent app's page staying on "Nothing has reported yet" after the agent had connected.
+
+### Fixed
+- The agent app's page now changes to "Connected" by itself as soon as Monitor accepts the agent's first report. In 1.11.1 the browser blocked the page from checking the agent's state, so it kept counting and then showed "Nothing has reported yet", even though the agent had reported. That message now appears only when the agent is running with your token and Monitor hasn't accepted a report for 2 minutes.
+- After you replace a token, the page no longer shows the old token's last report (for example "Monitor didn't accept this token") while the agent switches to the new one.
+
 ## [1.11.1] - 2026-12-04
 
 The agent app's page now shows that it's working while it looks for your miners, and makes the next step obvious once it's connected.
@@ -222,6 +230,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.11.2]: https://monitor.splashpool.us/changelog#agent-v1.11.2
 [1.11.1]: https://monitor.splashpool.us/changelog#agent-v1.11.1
 [1.11.0]: https://monitor.splashpool.us/changelog#agent-v1.11.0
 [1.10.2]: https://monitor.splashpool.us/changelog#agent-v1.10.2

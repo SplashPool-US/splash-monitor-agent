@@ -5,6 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+/**
+ * A short fingerprint of a token (16 hex of its SHA-256): the status file says which token it is about, so the settings
+ * page never shows an old token's report (accepted or rejected) for a newly pasted one. Not the token; can't be reversed.
+ */
+export const tokenId = (token) => (token ? crypto.createHash('sha256').update(String(token)).digest('hex').slice(0, 16) : null);
+
 /** Tokens are 'smagent_' + 32 random bytes in base64url (src/core/ingest.mjs); allow some slack. */
 export const TOKEN_RE = /^smagent_[A-Za-z0-9_-]{20,200}$/;
 

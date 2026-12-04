@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { cleanToken, loadToken, saveToken, removeToken, readStatus, readSettings, saveSettings, envDetectPools } from './statefile.mjs';
+import { cleanToken, loadToken, saveToken, removeToken, readStatus, readSettings, saveSettings, envDetectPools, tokenId } from './statefile.mjs';
 
 const MAX_BODY = 4096;
 const STALE_MS = 3 * 60 * 1000; // the agent writes its status at least once a minute
@@ -40,39 +40,47 @@ const SCRIPT = `// The settings page, live: a moving counter while the agent loo
 (function () {
   var phase = document.body.getAttribute('data-phase');
   var wait = document.getElementById('wait');
+  var show = function (id, on) { var e = document.getElementById(id); if (e) e.hidden = !on; };
+  // The counter only counts. Whether nothing has reported, or the agent is connected, comes from the agent's status
+  // (/state.json, what Monitor accepted), never from this timer.
   if (wait) {
     var since = Number(wait.getAttribute('data-since'));
     var offset = Number(wait.getAttribute('data-now')) - Date.now(); // the agent's clock, not this device's
-    var limit = Number(wait.getAttribute('data-limit'));
     var timer = document.getElementById('timer');
     var tick = function () {
-      var ms = Date.now() + offset - since;
-      if (ms >= limit) {
-        document.getElementById('counting').hidden = true;
-        document.getElementById('progress').hidden = true;
-        document.getElementById('stuck').hidden = false;
-        return;
-      }
-      var sec = Math.max(0, Math.floor(ms / 1000));
+      var sec = Math.max(0, Math.floor((Date.now() + offset - since) / 1000));
       timer.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
     };
     tick();
     setInterval(tick, 1000);
   }
-  // Poll the state: update the scan progress in place, reload when the phase changes (not while the user types).
-  var every = phase === 'waiting' ? 2000 : 5000;
+  var reload = function () {
+    var a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.value) return false; // never lose what is typed
+    location.replace(location.pathname);
+    return true;
+  };
+  // Poll the state; when the phase changes, reload. If polling fails (a proxy, an old browser), reload every 15 s
+  // instead, so the page still follows the agent.
+  var lastOk = Date.now();
   setInterval(function () {
-    fetch('/state.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
-      var a = document.activeElement;
-      var typing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.value;
-      if (j.phase !== phase) { if (!typing && !document.querySelector('details[open]')) location.replace(location.pathname); return; }
+    fetch('/state.json', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      lastOk = Date.now();
+      if (j.phase !== phase) { reload(); return; }
+      if (phase !== 'waiting') return;
+      show('counting', !j.stuck); show('progress', !j.stuck); show('stuck', !!j.stuck);
       var p = document.getElementById('progress');
       if (p && j.scanning) {
         var n = j.scanning.found;
         p.textContent = 'Scanning ' + (j.scanning.subnets.join(', ') || 'your network') + ' · Found ' + n + ' miner' + (n === 1 ? '' : 's') + ' so far';
       }
-    }).catch(function () {});
-  }, every);
+    }).catch(function () {
+      if (Date.now() - lastOk >= 15000 && reload()) lastOk = Date.now();
+    });
+  }, phase === 'waiting' ? 2000 : 5000);
 
   // First connection: a light Splash celebration (~2 s): a few drops that ripple where they land. No sound; nothing at
   // all when the device asks for reduced motion.
@@ -168,7 +176,8 @@ export function createUiServer(o) {
     let tokenMtime = 0;
     try { tokenMtime = fs.statSync(tokenFile).mtimeMs; } catch { /* none */ }
     const fresh = st && t - (st.updatedAt || 0) < STALE_MS;
-    const pickedUp = st && !st.waitingForToken && (st.updatedAt || 0) >= tokenMtime;
+    // The status is about the saved token: by its fingerprint (agent 1.11.2+), else (older status files) by time.
+    const pickedUp = !!st && !st.waitingForToken && (st.tokenId ? st.tokenId === tokenId(tok.token) : (st.updatedAt || 0) >= tokenMtime);
     let phase;
     if (!tok.token) phase = 'none';
     else if (!st || !fresh) phase = 'down';
@@ -178,14 +187,17 @@ export function createUiServer(o) {
     else phase = 'failed';
     // The wait counts from the later of the token being saved and the agent starting.
     const waitSince = Math.max(tokenMtime || 0, st?.startedAt || 0) || t;
+    // "Nothing has reported yet" only when the agent is running with this token and Monitor hasn't accepted a report
+    // after WAIT_LIMIT_MS; decided here from the status file, never by a timer in the browser alone.
+    const stuck = phase === 'waiting' && t - waitSince >= WAIT_LIMIT_MS;
     const sc = phase === 'waiting' && st?.scanning ? { subnets: (st.scanning.subnets || []).map(String), found: Number(st.scanning.found) || 0 } : null;
-    return { tok, st, t, fresh, pickedUp, phase, waitSince, scanning: sc };
+    return { tok, st, t, fresh, pickedUp, phase, stuck, waitSince, scanning: sc };
   }
 
   /** The fresh first connection with this token: celebrate once (remembered in the state folder by a token fingerprint). */
   function celebrateOnce(c) {
     if (c.phase !== 'connected' || !c.st?.connectedAt || c.t - c.st.connectedAt > CELEBRATE_WITHIN_MS) return false;
-    const fp = crypto.createHash('sha256').update(c.tok.token).digest('hex').slice(0, 16);
+    const fp = tokenId(c.tok.token);
     const f = path.join(o.stateDir, 'celebrated');
     let seen = '';
     try { seen = fs.readFileSync(f, 'utf8').trim(); } catch { /* none yet */ }
@@ -245,10 +257,10 @@ export function createUiServer(o) {
           ? `Scanning ${esc(c.scanning.subnets.join(', ') || 'your network')} · Found ${c.scanning.found} miner${c.scanning.found === 1 ? '' : 's'} so far`
           : '';
         return `<section class="card waitbox" id="wait" data-since="${c.waitSince}" data-now="${c.t}" data-limit="${WAIT_LIMIT_MS}" aria-live="polite">
-<div id="counting"><h2 class="big"><span class="spin" aria-hidden="true"></span> Looking for miners on your network… <span id="timer" class="mono">0:00</span></h2>
+<div id="counting"${c.stuck ? ' hidden' : ''}><h2 class="big"><span class="spin" aria-hidden="true"></span> Looking for miners on your network… <span id="timer" class="mono">0:00</span></h2>
 <p>The first report usually takes under a minute.</p></div>
-<p id="progress" class="muted">${prog}</p>
-<div id="stuck" hidden><h2 class="big">Nothing has reported yet</h2><p>Check:</p><ol>
+<p id="progress" class="muted"${c.stuck ? ' hidden' : ''}>${prog}</p>
+<div id="stuck"${c.stuck ? '' : ' hidden'}><h2 class="big">Nothing has reported yet</h2><p>Check:</p><ol>
 <li><b>The token.</b> It’s the one Monitor showed when you created the agent. If you’re not sure, create a new one on
 <a href="${monitor}/setup" target="_blank" rel="noreferrer">${host}</a> and paste it below.</li>
 <li><b>The internet connection</b> of this device: the agent has to reach ${host}.</li>
@@ -304,7 +316,7 @@ it, and tells Monitor only what it is, its version and its role, with the local 
     'x-content-type-options': 'nosniff',
     // same-origin, not no-referrer: with no-referrer browsers send "Origin: null" on the page's own form posts
     'referrer-policy': 'same-origin',
-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'",
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'",
   });
   const send = (res, code, type, body) => { res.writeHead(code, headers(type)); res.end(body); };
   const redirect = (res, key) => { res.writeHead(303, { location: `/?m=${key}`, 'cache-control': 'no-store' }); res.end(); };
@@ -334,7 +346,7 @@ it, and tells Monitor only what it is, its version and its role, with the local 
       if (u.pathname === '/ui.js') return send(res, 200, 'text/javascript; charset=utf-8', SCRIPT);
       if (u.pathname === '/state.json') {
         const c = current();
-        return send(res, 200, 'application/json', JSON.stringify({ phase: c.phase, scanning: c.scanning, miners: c.st?.miners ?? null }));
+        return send(res, 200, 'application/json', JSON.stringify({ phase: c.phase, stuck: c.stuck, scanning: c.scanning, miners: c.st?.miners ?? null }));
       }
       if (u.pathname === '/healthz') return send(res, 200, 'text/plain', 'ok');
       return send(res, 404, 'text/plain', 'not found');
