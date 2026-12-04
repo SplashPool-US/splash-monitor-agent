@@ -63,6 +63,8 @@ const newAgent = (token) => createAgent({
   subnets: process.env.AGENT_SUBNETS || '',
   scanEveryMs: Math.max(5, Number(process.env.AGENT_SCAN_MINUTES || 30)) * 60 * 1000,
   detectPools: () => detectPoolsOn(stateDir, env.AGENT_DETECT_POOLS),
+  // Scan progress for the settings page: at most one status write every 2 s (spares SD cards).
+  onProgress: (st) => { const t = Date.now(); if (t - lastProgressAt >= PROGRESS_EVERY_MS) { lastProgressAt = t; status(st); } },
   log,
 });
 
@@ -74,14 +76,18 @@ let agent = null;
 let agentToken = null;
 let tokenSource = null;
 let lastPost = null;
+let connectedAt = null; // first accepted report with the current token (the settings page celebrates a fresh one once)
 let nextCycleAt = 0;
 let lastWaitStatusAt = 0;
+let lastProgressAt = 0;
+const PROGRESS_EVERY_MS = 2000;
+const startedAt = Date.now(); // the settings page's "Looking for miners… 0:14" counts from here or from the token save
 let waitingLogged = false;
 let stopping = false;
 let timer = null;
 
 const status = (extra = {}) => writeStatus(stateDir, {
-  version: AGENT_VERSION, url, tokenSource, waitingForToken: !agent, lastPost, ...(agent ? agent.state() : {}), ...extra,
+  version: AGENT_VERSION, url, tokenSource, startedAt, connectedAt, waitingForToken: !agent, lastPost, ...(agent ? agent.state() : {}), ...extra,
 });
 
 async function tick() {
@@ -91,17 +97,17 @@ async function tick() {
     if (!t.token) {
       const changed = agent || !waitingLogged;
       if (changed) log(`waiting for a token: paste it on the agent's settings page (${tokenFile})`);
-      agent = null; agentToken = null; tokenSource = null; lastPost = null; waitingLogged = true;
+      agent = null; agentToken = null; tokenSource = null; lastPost = null; connectedAt = null; waitingLogged = true;
       if (changed || Date.now() - lastWaitStatusAt >= 60_000) { status(); lastWaitStatusAt = Date.now(); } // spare SD cards
     } else if (t.token !== agentToken || Date.now() >= nextCycleAt) {
       if (t.token !== agentToken) {
         if (agentToken) log('token changed: starting over with the new one');
-        agent = newAgent(t.token); agentToken = t.token; tokenSource = t.source; lastPost = null; waitingLogged = false;
+        agent = newAgent(t.token); agentToken = t.token; tokenSource = t.source; lastPost = null; connectedAt = null; waitingLogged = false;
       }
       nextCycleAt = Date.now() + pollMs;
       const r = await agent.cycle();
       lastPost = { at: Date.now(), ok: !!r.ok, status: r.status ?? null, error: r.error ?? null };
-      if (r.ok) beat();
+      if (r.ok) { beat(); connectedAt ??= lastPost.at; }
       status();
       if (r.ok && r.scanRequested && !r.scanned) {
         // The dashboard asked for a scan: do it now and post again (respecting the server's minimum interval).

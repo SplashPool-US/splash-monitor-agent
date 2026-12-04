@@ -3,6 +3,14 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.11.1] - 2026-12-04
+
+The agent app's page now shows that it's working while it looks for your miners, and makes the next step obvious once it's connected.
+
+### Changed
+- While the agent looks for your miners, its page shows a moving counter ("Looking for miners on your network… 0:14"), how long that usually takes, and the network being scanned with the miners found so far. If nothing has reported after 2 minutes, it says what to check instead. The page changes by itself, with no need to refresh.
+- Once connected, the page shows a large "✓ Connected" with the number of miners found, and an "Add your miners" button that opens Monitor's Setup page. The first time a token connects, a short Splash celebration plays (no sound, and none if your device asks for reduced motion).
+
 ## [1.11.0] - 2026-12-04
 
 The agent now recognises Splash Proxy on your home network, so Monitor names its group and shows the pool it forwards to.
@@ -214,6 +222,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.11.1]: https://monitor.splashpool.us/changelog#agent-v1.11.1
 [1.11.0]: https://monitor.splashpool.us/changelog#agent-v1.11.0
 [1.10.2]: https://monitor.splashpool.us/changelog#agent-v1.10.2
 [1.10.1]: https://monitor.splashpool.us/changelog#agent-v1.10.1

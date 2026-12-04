@@ -13,6 +13,8 @@ import { cleanToken, loadToken, saveToken, removeToken, readStatus, readSettings
 
 const MAX_BODY = 4096;
 const STALE_MS = 3 * 60 * 1000; // the agent writes its status at least once a minute
+const WAIT_LIMIT_MS = 2 * 60 * 1000; // waiting longer than this: say what to check instead of counting on
+const CELEBRATE_WITHIN_MS = 10 * 60 * 1000; // a connection newer than this is "fresh" (celebrated once per token)
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function ago(ms) {
@@ -33,13 +35,94 @@ const MESSAGES = {
   detect_env: ['bad', 'Pool app detection is set in the environment (AGENT_DETECT_POOLS), so it can’t be changed here.'],
 };
 
-const SCRIPT = `// Refresh the status every 15 s unless the user is typing.
-setInterval(function () {
-  var a = document.activeElement;
-  if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
-  if (document.querySelector('details[open]')) return;
-  location.replace(location.pathname);
-}, 15000);
+const SCRIPT = `// The settings page, live: a moving counter while the agent looks for miners, scan progress, and the page changes
+// by itself (no refresh) when the agent's state changes. A short Splash celebration on the first connection.
+(function () {
+  var phase = document.body.getAttribute('data-phase');
+  var wait = document.getElementById('wait');
+  if (wait) {
+    var since = Number(wait.getAttribute('data-since'));
+    var offset = Number(wait.getAttribute('data-now')) - Date.now(); // the agent's clock, not this device's
+    var limit = Number(wait.getAttribute('data-limit'));
+    var timer = document.getElementById('timer');
+    var tick = function () {
+      var ms = Date.now() + offset - since;
+      if (ms >= limit) {
+        document.getElementById('counting').hidden = true;
+        document.getElementById('progress').hidden = true;
+        document.getElementById('stuck').hidden = false;
+        return;
+      }
+      var sec = Math.max(0, Math.floor(ms / 1000));
+      timer.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    };
+    tick();
+    setInterval(tick, 1000);
+  }
+  // Poll the state: update the scan progress in place, reload when the phase changes (not while the user types).
+  var every = phase === 'waiting' ? 2000 : 5000;
+  setInterval(function () {
+    fetch('/state.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      var a = document.activeElement;
+      var typing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.value;
+      if (j.phase !== phase) { if (!typing && !document.querySelector('details[open]')) location.replace(location.pathname); return; }
+      var p = document.getElementById('progress');
+      if (p && j.scanning) {
+        var n = j.scanning.found;
+        p.textContent = 'Scanning ' + (j.scanning.subnets.join(', ') || 'your network') + ' · Found ' + n + ' miner' + (n === 1 ? '' : 's') + ' so far';
+      }
+    }).catch(function () {});
+  }, every);
+
+  // First connection: a light Splash celebration (~2 s): a few drops that ripple where they land. No sound; nothing at
+  // all when the device asks for reduced motion.
+  var box = document.getElementById('connected');
+  if (!box || box.getAttribute('data-celebrate') !== '1') return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var c = document.createElement('canvas');
+  c.setAttribute('aria-hidden', 'true');
+  c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:10';
+  document.body.appendChild(c);
+  var w = window.innerWidth, h = window.innerHeight, dpr = Math.min(window.devicePixelRatio || 1, w < 640 ? 1.5 : 2);
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  var ctx = c.getContext('2d');
+  if (!ctx) { c.remove(); return; }
+  ctx.scale(dpr, dpr);
+  var WATER = ['#0A6FA3', '#1E90C8', '#3BB2E8', '#8FD8F5', '#CDEFFB'];
+  var rand = function (a, b) { return a + Math.random() * (b - a); };
+  var TOTAL = 2000, N = w < 640 ? 10 : 16;
+  var release = []; for (var i = 0; i < N; i++) release.push(TOTAL * Math.random() * 0.55);
+  release.sort(function (x, y) { return x - y; });
+  var drops = [], ripples = [], next = 0, t0 = 0, last = 0;
+  function frame(now) {
+    if (!t0) { t0 = now; last = now; }
+    var t = now - t0, dt = Math.min(48, now - last); last = now;
+    ctx.clearRect(0, 0, w, h);
+    while (next < release.length && release[next] <= t) {
+      drops.push({ x: rand(0.06 * w, 0.94 * w), y: rand(-40, -10), vy: rand(0.2, 0.5), target: rand(0.45 * h, 0.95 * h), r: rand(3, 5.5), color: WATER[(Math.random() * WATER.length) | 0], hit: false });
+      next++;
+    }
+    drops.forEach(function (d) {
+      if (d.hit) return;
+      d.vy += 0.0022 * dt; d.y += d.vy * dt;
+      if (d.y >= d.target) { d.hit = true; ripples.push({ x: d.x, y: d.target, t0: t, max: rand(28, 56), color: d.color }); return; }
+      ctx.fillStyle = d.color; ctx.beginPath();
+      ctx.moveTo(d.x, d.y - d.r * 2.4);
+      ctx.quadraticCurveTo(d.x + d.r, d.y - d.r * 0.4, d.x, d.y + d.r);
+      ctx.quadraticCurveTo(d.x - d.r, d.y - d.r * 0.4, d.x, d.y - d.r * 2.4);
+      ctx.fill();
+    });
+    ctx.lineWidth = 2;
+    ripples.forEach(function (rp) {
+      var q = (t - rp.t0) / 900; if (q >= 1) return;
+      ctx.globalAlpha = (1 - q) * 0.9; ctx.strokeStyle = rp.color;
+      [1, 0.6].forEach(function (k) { var rr = rp.max * q * k; if (rr <= 0) return; ctx.beginPath(); ctx.ellipse(rp.x, rp.y, rr, rr * 0.32, 0, 0, Math.PI * 2); ctx.stroke(); });
+    });
+    ctx.globalAlpha = 1;
+    if (t < TOTAL + 900) requestAnimationFrame(frame); else c.remove();
+  }
+  requestAnimationFrame(frame);
+})();
 `;
 
 const CSS = `:root{--bg:#f6f8fa;--fg:#1b2733;--muted:#5b6b7b;--card:#fff;--line:#d9e0e7;--ok:#137333;--okbg:#e6f4ea;--bad:#b3261e;--badbg:#fce8e6;--warnbg:#fff4d6;--acc:#0b6bcb}
@@ -53,7 +136,14 @@ main{max-width:640px;margin:0 auto;padding:24px 16px 48px}h1{font-size:22px;marg
 input[type=password]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:14px ui-monospace,monospace}
 button{margin-top:10px;padding:9px 16px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-family:inherit;font-size:15px;font-weight:600;cursor:pointer}
 button.link{background:none;color:var(--bad);padding:0;margin:0;font-weight:500}summary{cursor:pointer;color:var(--acc)}
-.mono{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}`;
+.mono{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}
+.small{font-size:13px}h2.big{font-size:19px;margin:0 0 6px}.waitbox{border-width:2px;border-color:var(--acc)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin 1s linear infinite;vertical-align:-1px}
+@keyframes spin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.connected{border:2px solid var(--ok);background:var(--okbg);text-align:center;padding:22px 16px}
+.hero{font-size:30px;color:var(--ok);margin:0 0 4px}.found{font-size:18px;margin:0 0 16px}
+.bigbutton{display:inline-block;padding:13px 28px;border-radius:10px;background:var(--acc);color:#fff;font-size:18px;font-weight:700;text-decoration:none}
+.bigbutton:hover,.bigbutton:focus-visible{filter:brightness(1.1)}`;
 
 /**
  * @param {{stateDir: string, tokenFile?: string, monitorUrl?: string, envToken?: string, envDetect?: string, now?: () => number}} o
@@ -67,7 +157,11 @@ export function createUiServer(o) {
   const envSet = () => !!(o.envToken || '').trim();
   const envDetect = () => envDetectPools(o.envDetect);
 
-  function view(msgKey) {
+  /**
+   * Where the agent is, for the page and /state.json. phase: 'none' (no token), 'down' (not running), 'waiting' (token
+   * saved, no report yet), 'connected', 'rejected' (401), 'failed' (last report failed).
+   */
+  function current() {
     const tok = loadToken({ envToken: o.envToken, file: tokenFile });
     const st = readStatus(o.stateDir);
     const t = now();
@@ -75,14 +169,40 @@ export function createUiServer(o) {
     try { tokenMtime = fs.statSync(tokenFile).mtimeMs; } catch { /* none */ }
     const fresh = st && t - (st.updatedAt || 0) < STALE_MS;
     const pickedUp = st && !st.waitingForToken && (st.updatedAt || 0) >= tokenMtime;
+    let phase;
+    if (!tok.token) phase = 'none';
+    else if (!st || !fresh) phase = 'down';
+    else if (!pickedUp || !st.lastPost) phase = 'waiting';
+    else if (st.lastPost.ok) phase = 'connected';
+    else if (st.lastPost.status === 401) phase = 'rejected';
+    else phase = 'failed';
+    // The wait counts from the later of the token being saved and the agent starting.
+    const waitSince = Math.max(tokenMtime || 0, st?.startedAt || 0) || t;
+    const sc = phase === 'waiting' && st?.scanning ? { subnets: (st.scanning.subnets || []).map(String), found: Number(st.scanning.found) || 0 } : null;
+    return { tok, st, t, fresh, pickedUp, phase, waitSince, scanning: sc };
+  }
 
+  /** The fresh first connection with this token: celebrate once (remembered in the state folder by a token fingerprint). */
+  function celebrateOnce(c) {
+    if (c.phase !== 'connected' || !c.st?.connectedAt || c.t - c.st.connectedAt > CELEBRATE_WITHIN_MS) return false;
+    const fp = crypto.createHash('sha256').update(c.tok.token).digest('hex').slice(0, 16);
+    const f = path.join(o.stateDir, 'celebrated');
+    let seen = '';
+    try { seen = fs.readFileSync(f, 'utf8').trim(); } catch { /* none yet */ }
+    if (seen === fp) return false;
+    try { fs.writeFileSync(f, fp); } catch { return false; } // read-only folder: never, rather than every visit
+    return true;
+  }
+
+  function view(msgKey) {
+    const c = current();
+    const { tok, st, t, fresh, pickedUp } = c;
     let state; // [class, title, detail]
-    if (!tok.token) state = ['', 'Not connected yet', 'Paste an agent token below to start.'];
-    else if (!st || !fresh) state = ['bad', 'The agent isn’t running', st ? `Its last update was ${ago(t - st.updatedAt)}. Restart the app; if this stays, check its logs.` : 'It hasn’t started yet. If this stays for more than a minute, restart the app.'];
-    else if (!pickedUp || !st.lastPost) state = ['', 'Starting…', 'The agent is looking for miners on your network. The first report takes up to a minute.'];
-    else if (st.lastPost.ok) state = ['ok', 'Connected', `Last report ${ago(t - st.lastPost.at)}.`];
-    else if (st.lastPost.status === 401) state = ['bad', 'Monitor didn’t accept this token', 'It may have been rotated or the agent deleted. Create a new token on Monitor’s Setup page (or use “Rotate token” on the dashboard) and paste it below.'];
-    else state = ['bad', 'The last report failed', `${st.lastPost.status ? `HTTP ${st.lastPost.status}: ` : ''}${st.lastPost.error || 'no answer from Monitor'}. The agent keeps trying every minute.`];
+    if (c.phase === 'none') state = ['', 'Not connected yet', 'Paste an agent token below to start.'];
+    else if (c.phase === 'down') state = ['bad', 'The agent isn’t running', st ? `Its last update was ${ago(t - st.updatedAt)}. Restart the app; if this stays, check its logs.` : 'It hasn’t started yet. If this stays for more than a minute, restart the app.'];
+    else if (c.phase === 'rejected') state = ['bad', 'Monitor didn’t accept this token', 'It may have been rotated or the agent deleted. Create a new token on Monitor’s Setup page (or use “Rotate token” on the dashboard) and paste it below.'];
+    else if (c.phase === 'failed') state = ['bad', 'The last report failed', `${st.lastPost.status ? `HTTP ${st.lastPost.status}: ` : ''}${st.lastPost.error || 'no answer from Monitor'}. The agent keeps trying every minute.`];
+    else state = null; // waiting and connected have their own, larger blocks
 
     const rows = [];
     if (tok.token && st && fresh && pickedUp) {
@@ -118,12 +238,43 @@ export function createUiServer(o) {
 <button type="submit" class="link">Remove the token and stop reporting</button></form>`;
     }
 
+    const host = esc(new URL(monitor).host);
+    function statusBlock(c, state) {
+      if (c.phase === 'waiting') {
+        const prog = c.scanning
+          ? `Scanning ${esc(c.scanning.subnets.join(', ') || 'your network')} · Found ${c.scanning.found} miner${c.scanning.found === 1 ? '' : 's'} so far`
+          : '';
+        return `<section class="card waitbox" id="wait" data-since="${c.waitSince}" data-now="${c.t}" data-limit="${WAIT_LIMIT_MS}" aria-live="polite">
+<div id="counting"><h2 class="big"><span class="spin" aria-hidden="true"></span> Looking for miners on your network… <span id="timer" class="mono">0:00</span></h2>
+<p>The first report usually takes under a minute.</p></div>
+<p id="progress" class="muted">${prog}</p>
+<div id="stuck" hidden><h2 class="big">Nothing has reported yet</h2><p>Check:</p><ol>
+<li><b>The token.</b> It’s the one Monitor showed when you created the agent. If you’re not sure, create a new one on
+<a href="${monitor}/setup" target="_blank" rel="noreferrer">${host}</a> and paste it below.</li>
+<li><b>The internet connection</b> of this device: the agent has to reach ${host}.</li>
+<li><b>The network.</b> Your miners must be on the same home network as this device.</li></ol>
+<p class="muted">This page keeps checking and changes by itself as soon as the agent reports.</p></div>
+</section>`;
+      }
+      if (c.phase === 'connected') {
+        const n = c.st.miners ?? c.st.lastScan?.miners ?? 0;
+        return `<section class="card connected" id="connected"${celebrateOnce(c) ? ' data-celebrate="1"' : ''}>
+<h2 class="hero">✓ Connected</h2>
+<p class="found">Found ${n} miner${n === 1 ? '' : 's'}</p>
+<a class="bigbutton" href="${monitor}/setup" target="_blank" rel="noreferrer">Add your miners</a>
+<div class="muted small">Opens ${host}</div>
+<p class="muted small">Last report ${ago(c.t - c.st.lastPost.at)}.</p>
+</section>`;
+      }
+      return `<div class="card ${state[0]}"><b>${esc(state[1])}</b><br><span>${esc(state[2])}</span></div>`;
+    }
+
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Splash Monitor Agent</title><style>${CSS}</style><script src="/ui.js" defer></script></head><body><main>
+<title>Splash Monitor Agent</title><style>${CSS}</style><script src="/ui.js" defer></script></head><body data-phase="${c.phase}"><main>
 <h1>💧 Splash Monitor Agent</h1>
 <p class="muted">Finds the miners on your home network, reads them once a minute and reports to <a href="${monitor}/dashboard" target="_blank" rel="noreferrer">your Monitor dashboard</a>. Read-only: it never logs in to a miner or changes anything.</p>
 ${msg}
-<div class="card ${state[0]}"><b>${esc(state[1])}</b>${state[0] === 'ok' ? `. Go back to <a href="${monitor}/setup" target="_blank" rel="noreferrer">${esc(new URL(monitor).host)}</a> to add your miners.` : ''}<br><span>${esc(state[2])}</span></div>
+${statusBlock(c, state)}
 ${containerWarn}
 ${rows.length ? `<div class="card">${rows.map(([k, v]) => `<div class="row"><span class="muted">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
 <h2>Agent token</h2>
@@ -181,6 +332,10 @@ it, and tells Monitor only what it is, its version and its role, with the local 
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (u.pathname === '/') return send(res, 200, 'text/html; charset=utf-8', view(u.searchParams.get('m')));
       if (u.pathname === '/ui.js') return send(res, 200, 'text/javascript; charset=utf-8', SCRIPT);
+      if (u.pathname === '/state.json') {
+        const c = current();
+        return send(res, 200, 'application/json', JSON.stringify({ phase: c.phase, scanning: c.scanning, miners: c.st?.miners ?? null }));
+      }
       if (u.pathname === '/healthz') return send(res, 200, 'text/plain', 'ok');
       return send(res, 404, 'text/plain', 'not found');
     }

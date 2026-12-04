@@ -17,7 +17,7 @@ import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 import { createPoolAppDetector } from './poolapps.mjs';
 
-export const AGENT_VERSION = '1.11.0';
+export const AGENT_VERSION = '1.11.1';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
@@ -80,6 +80,7 @@ export function createAgent(o) {
   let lastScanAt = 0;
   let pendingScan = null; // scan summary to send with the next post
   let lastScan = null; // {at, subnets, miners, notReadable}: for the settings page (state())
+  let scanning = null; // while a scan runs: {startedAt, subnets, total, checked, found}, for the settings page's progress
   let netReport = null; // {containerOnly: true} while the last scan saw only Docker's own network; sent with every post
   let rescanWanted = false;
   let scanCheckins = [];   // check-ins for parse failures seen during the last scan
@@ -194,7 +195,21 @@ export function createAgent(o) {
         + '(docker-compose: network_mode: host; docker run: --network host), or set AGENT_SUBNETS to your LAN, e.g. AGENT_SUBNETS=192.168.1.0/24.');
     }
     const hosts = subnets.flatMap(hostsOf).filter((ip) => !self.includes(ip));
-    const results = (await mapLimit(hosts, SCAN_CONCURRENCY, (ip) => scanHost(ip))).filter(Boolean);
+    // Progress for the settings page ("Scanning 192.168.1.0/24 · Found 3 miners so far"), via o.onProgress.
+    scanning = { startedAt: now(), subnets, total: hosts.length, checked: 0, found: 0 };
+    const progress = () => { try { o.onProgress?.(state()); } catch { /* the page is optional */ } };
+    if (hosts.length) progress();
+    let results;
+    try {
+      results = (await mapLimit(hosts, SCAN_CONCURRENCY, async (ip) => {
+        const x = await scanHost(ip);
+        scanning.checked++;
+        if (x?.reading) { scanning.found++; progress(); }
+        return x;
+      })).filter(Boolean);
+    } finally {
+      scanning = null;
+    }
     const nextFound = new Map();
     scanCheckins = [];
     let miners = 0;
@@ -362,7 +377,7 @@ export function createAgent(o) {
   }
 
   /** A summary for the settings page; no token, no addresses of miners. */
-  const state = () => ({ lastScan, containerOnly: !!netReport, miners: devices.size, detectPools: poolApps ? !!detectPools() : false });
+  const state = () => ({ lastScan, scanning: scanning ? { ...scanning } : null, containerOnly: !!netReport, miners: devices.size, detectPools: poolApps ? !!detectPools() : false });
 
   return { scan, poll, post, cycle, state, devices, found: () => found };
 }
