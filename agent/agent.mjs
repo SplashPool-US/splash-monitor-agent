@@ -17,7 +17,7 @@ import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 import { createPoolAppDetector } from './poolapps.mjs';
 
-export const AGENT_VERSION = '1.11.2';
+export const AGENT_VERSION = '1.12.0';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
@@ -192,7 +192,7 @@ export function createAgent(o) {
     netReport = containerOnly ? { containerOnly: true } : null;
     if (containerOnly) {
       log('scan skipped: this container only sees its own Docker network, not your home network. Run it with host networking '
-        + '(docker-compose: network_mode: host; docker run: --network host), or set AGENT_SUBNETS to your LAN, e.g. AGENT_SUBNETS=192.168.1.0/24.');
+        + '(docker-compose: network_mode: host; docker run: --network host), or set SCAN_SUBNETS to your LAN, e.g. SCAN_SUBNETS=192.168.1.0/24.');
     }
     const hosts = subnets.flatMap(hostsOf).filter((ip) => !self.includes(ip));
     // Progress for the settings page ("Scanning 192.168.1.0/24 · Found 3 miners so far"), via o.onProgress.

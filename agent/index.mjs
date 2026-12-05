@@ -1,6 +1,7 @@
 // Entry point: node agent/index.mjs
 // Env: AGENT_TOKEN (required unless AGENT_TOKEN_FILE is set), AGENT_URL (default http://localhost:3360),
-// AGENT_SUBNETS (optional, e.g. 192.168.1.0/24), AGENT_STATE_DIR (default ./data/agent),
+// SCAN_SUBNETS (optional, 1.12+: the networks to scan, e.g. 192.168.1.0/24; skips interface detection, for an agent
+// behind NAT such as StartOS), AGENT_SUBNETS (the earlier name, still read), AGENT_STATE_DIR (default ./data/agent),
 // AGENT_POLL_SECONDS (60), AGENT_SCAN_MINUTES (30).
 // AGENT_TOKEN_FILE: read the token from this file (written by the settings page, agent/ui.mjs) instead.
 // Then the agent waits until the file has a token, and picks up a new one without a restart.
@@ -20,6 +21,7 @@ import { createAgent, AGENT_VERSION } from './agent.mjs';
 import { ALLOWED_COMMANDS } from './cgminer.mjs';
 import { RPC_METHODS } from './netsource.mjs';
 import { loadToken, writeStatus, detectPoolsOn, envDetectPools, tokenId } from './statefile.mjs';
+import { scanSetting } from './net.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
@@ -28,6 +30,11 @@ const readToken = () => loadToken({ envToken: process.env.AGENT_TOKEN, file: tok
 if (!readToken().token && !tokenFile) {
   log('AGENT_TOKEN is not set. Create one on the dashboard ("Add a local agent") and put it in the env file.');
   process.exit(2);
+}
+const scan = scanSetting(process.env);
+if (scan.error) {
+  log(scan.line);
+  process.exit(3);
 }
 const stateDir = process.env.AGENT_STATE_DIR || path.join(root, 'data', 'agent');
 fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -60,7 +67,7 @@ const newAgent = (token) => createAgent({
   secret,
   token,
   url,
-  subnets: process.env.AGENT_SUBNETS || '',
+  subnets: scan.configured,
   scanEveryMs: Math.max(5, Number(process.env.AGENT_SCAN_MINUTES || 30)) * 60 * 1000,
   detectPools: () => detectPoolsOn(stateDir, env.AGENT_DETECT_POOLS),
   // Scan progress for the settings page: at most one status write every 2 s (spares SD cards).
@@ -69,6 +76,7 @@ const newAgent = (token) => createAgent({
 });
 
 log(`agent ${AGENT_VERSION} start: every ${pollMs / 1000}s, read-only (HTTP GET of fixed paths; CGMiner API port 4028: ${ALLOWED_COMMANDS.join(', ')}; fallback pools: TCP connect only, nothing sent)`);
+log(scan.line);
 log(`pool app detection: ${detectPoolsOn(stateDir, env.AGENT_DETECT_POOLS) ? 'on' : 'off'}${envDetectPools(env.AGENT_DETECT_POOLS) != null ? ' (AGENT_DETECT_POOLS)' : ''} (GET of fixed status pages on home-network pool hosts your miners use; only type, version and role are sent)`);
 if (relayOn.length) log(`LAN relay for the server: ${relayOn.join(', ')} (GET of fixed paths, only the fields the server reads)`);
 if (netdiffOn.length) log(`network difficulty from: ${netdiffOn.join(', ')} (node RPC: ${RPC_METHODS.join(', ')}, loopback only)`);

@@ -227,7 +227,7 @@ export function createUiServer(o) {
       rows.push(['Agent version', st.version || '?']);
     }
     const containerWarn = tok.token && st && fresh && st.containerOnly
-      ? `<div class="card bad"><b>This agent can’t see your home network.</b> It only sees Docker’s own network, so it finds no miners. It needs host networking (the Umbrel app has it; for Docker use <span class="mono">network_mode: host</span>), or set <span class="mono">AGENT_SUBNETS</span> to your network.</div>` : '';
+      ? `<div class="card bad"><b>This agent can’t see your home network.</b> It only sees Docker’s own network, so it finds no miners. It needs host networking (the Umbrel app has it; for Docker use <span class="mono">network_mode: host</span>), or set <span class="mono">SCAN_SUBNETS</span> to your network.</div>` : '';
     const msg = MESSAGES[msgKey] ? `<div class="card ${MESSAGES[msgKey][0]}">${esc(MESSAGES[msgKey][1])}</div>` : '';
 
     const form = (label) => `<form method="post" action="/token" autocomplete="off">

@@ -11,6 +11,25 @@ only under `splashpool-us`.
 It runs as the unprivileged `node` user (uid 1000), needs no extra capabilities, and works with a
 read-only root filesystem. Its only state is one small volume at `/data`.
 
+## Linux server, from Setup
+
+On a Linux server, Setup gives one command that works once, for 15 minutes.
+It makes `~/splash-monitor-agent`, downloads two files into it and starts the agent with `sudo docker compose up -d`:
+
+- `docker-compose.yml`: public, no secrets, the image pinned by digest, host networking
+  (`/api/public/agent/docker-compose.yml`).
+- `agent.env`: only the token (mode 600), made when the command runs (`/api/public/agent-env/<code>`).
+
+Each download goes to a temp file and is moved into place only if it worked; on any failure the files already there
+are left alone and the command prints one line. Update: the update command on the dashboard replaces only
+`docker-compose.yml`. New token: "Rotate token" gives a new command. Remove:
+
+```sh
+cd ~ && sudo docker compose -f ~/splash-monitor-agent/docker-compose.yml down -v --rmi all && rm -rf ~/splash-monitor-agent
+```
+
+then "Remove agent" on the dashboard, which cancels its token. The steps below are the earlier manual setup.
+
 ## Docker Compose
 
 1. Create a token on https://monitor.splashpool.us/setup.
@@ -32,7 +51,7 @@ docker volume create splash-monitor-agent
 docker run -d --name splash-monitor-agent --restart unless-stopped \
   --network host --env-file agent.env \
   -v splash-monitor-agent:/data --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/splashpool-us/splash-monitor-agent:1.11.2
+  ghcr.io/splashpool-us/splash-monitor-agent:1.12.0
 ```
 
 ## Why host networking (`network_mode: host` / `--network host`)

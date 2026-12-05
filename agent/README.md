@@ -29,7 +29,8 @@ AGENT_TOKEN=smagent_... AGENT_URL=https://monitor.splashpool.us node agent/index
 | `AGENT_TOKEN` | (required, or a token file) | From the dashboard: "Add a local agent". |
 | `AGENT_TOKEN_FILE` | | Read the token from this file instead (written by the settings page below). Without a token the agent then waits instead of exiting, and picks up a new token within 5 s. `AGENT_TOKEN` wins if both are set. |
 | `AGENT_URL` | `http://localhost:3360` | Your Monitor, e.g. `https://monitor.splashpool.us`. |
-| `AGENT_SUBNETS` | your main network | Comma-separated, e.g. `192.168.1.0/24`. Private ranges only. |
+| `SCAN_SUBNETS` | (detected) | The networks to scan, comma-separated, e.g. `192.168.1.0/24`. When set, exactly these are scanned and the agent doesn't look at its network interfaces: use it when the agent runs behind NAT and sees a different network than your miners, such as on StartOS (it sees `10.0.3.x`). Scanning is plain TCP/HTTP to each address, so it works through NAT. Private ranges only (`10.x`, `172.16-31.x`, `192.168.x`); nothing larger than `/16`, and each network at most 1024 addresses (`/22` to `/32`); up to 8 networks. A wrong value stops the agent with a message saying why. The agent logs the networks it scans when it starts. (1.12+) |
+| `AGENT_SUBNETS` | your main network | The earlier name for a hand-set list (still read when `SCAN_SUBNETS` isn't set): comma-separated, e.g. `192.168.1.0/24`. Private ranges only, `/22` to `/32`; checked at each scan. |
 | `AGENT_STATE_DIR` | `./data/agent` | Where the device-key secret, `status.json` and `heartbeat` are kept. |
 | `AGENT_POLL_SECONDS` | `60` | |
 | `AGENT_SCAN_MINUTES` | `30` | How often to look for new miners. |
@@ -100,8 +101,9 @@ relayed data only from the operator's account and sends the list of wanted paths
 A multi-arch image (`ghcr.io/splashpool-us/splash-monitor-agent`) runs this same code as an
 unprivileged user. Run it with host networking so it can see your home network; see
 [deploy/docker/README.md](../deploy/docker/README.md). Without host networking (and without
-`AGENT_SUBNETS`) the agent can only see Docker's own network: it then skips scanning, says so in its
-log, and the dashboard shows "can't see your home network".
+`SCAN_SUBNETS`) the agent can only see Docker's own network: it then skips scanning, says so in its
+log, and the dashboard shows "can't see your home network". Where host networking isn't possible (StartOS runs each
+service behind NAT), set `SCAN_SUBNETS` to your home network.
 
 ## Settings page (Umbrel app)
 

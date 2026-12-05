@@ -3,6 +3,17 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.12.0] - 2026-12-05
+
+Adds a setting for the networks to scan, for agents that run behind NAT, such as on StartOS. Without it, nothing changes. The agent's log now says which networks it scans.
+
+### Added
+- A setting for the networks to scan, for an agent that runs behind NAT and sees a different network than your miners, such as on StartOS. When it's set, the agent scans exactly those networks and skips looking at its own network interfaces. Finding and reading miners is plain TCP/HTTP to each address, so it works through NAT. Private networks only, nothing larger than /16, and at most 1024 addresses each; a wrong value stops the agent with a message saying why. Without it, nothing changes. The README has the details.
+- When it starts, the agent's log says which networks it will scan, and how it chose them.
+
+### Changed
+- When the agent can only see Docker's own network, its log and settings page now suggest the new setting (the earlier one still works).
+
 ## [1.11.2] - 2026-12-04
 
 Fixes the agent app's page staying on "Nothing has reported yet" after the agent had connected.
@@ -230,6 +241,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.12.0]: https://monitor.splashpool.us/changelog#agent-v1.12.0
 [1.11.2]: https://monitor.splashpool.us/changelog#agent-v1.11.2
 [1.11.1]: https://monitor.splashpool.us/changelog#agent-v1.11.1
 [1.11.0]: https://monitor.splashpool.us/changelog#agent-v1.11.0

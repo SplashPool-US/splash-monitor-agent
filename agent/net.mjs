@@ -63,6 +63,63 @@ export function hostsOf(cidr) {
   return out;
 }
 
+/** At most this many SCAN_SUBNETS (Monitor takes up to 8 networks in a scan report). */
+export const MAX_SCAN_SUBNETS = 8;
+
+/**
+ * SCAN_SUBNETS: the networks to scan, given by hand (comma-separated CIDRs, e.g. "192.168.1.0/24"), for an agent that
+ * can't see the home network itself, such as on StartOS behind a NAT bridge (it sees 10.0.3.x). When set, exactly
+ * these are scanned and interface detection is skipped; scanning is unicast TCP/HTTP to each address, so it works
+ * through NAT. Checked at startup: private IPv4 (RFC 1918) only; nothing larger than /16 is accepted, and each network
+ * must also fit the scan limit of MAX_SCAN_HOSTS addresses (/22 to /32); at most MAX_SCAN_SUBNETS. A host address is
+ * turned into its network (192.168.1.5/24 → 192.168.1.0/24); duplicates are dropped.
+ * @returns {{subnets: string[]} | {error: string}} subnets: [] when unset or empty.
+ */
+export function parseScanSubnets(text) {
+  const parts = String(text ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.length > MAX_SCAN_SUBNETS) return { error: `at most ${MAX_SCAN_SUBNETS} networks (got ${parts.length})` };
+  const subnets = [];
+  for (const p of parts) {
+    const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(p);
+    const base = m ? ipToInt(m[1]) : null;
+    const bits = m ? Number(m[2]) : NaN;
+    if (!m || base == null || bits > 32) return { error: `"${p}" is not a network like 192.168.1.0/24` };
+    if (bits < 16) return { error: `"${p}" is larger than /16` };
+    if (bits < 22) return { error: `"${p}" has ${2 ** (32 - bits)} addresses; the most one network can have is ${MAX_SCAN_HOSTS} (/22). Split it, e.g. 192.168.0.0/22,192.168.4.0/22` };
+    const size = 2 ** (32 - bits);
+    const net = Math.floor(base / size) * size;
+    if (!isPrivateIPv4(intToIp(net)) || !isPrivateIPv4(intToIp(net + size - 1))) return { error: `"${p}" is not a private network (10.x, 172.16-31.x or 192.168.x)` };
+    const cidr = `${intToIp(net)}/${bits}`;
+    if (!subnets.includes(cidr)) subnets.push(cidr);
+  }
+  return { subnets };
+}
+
+/**
+ * Which networks this agent scans, from its env, for startup: SCAN_SUBNETS when set (checked: an error stops the
+ * agent), else the earlier AGENT_SUBNETS (unchanged: checked at each scan), else interface detection.
+ * @returns {{configured: string, source: 'SCAN_SUBNETS'|'AGENT_SUBNETS'|null, error?: string, line: string}}
+ *   configured: what the scan uses (createAgent's `subnets`); line: the startup log line.
+ */
+export function scanSetting(env, pick = pickSubnets) {
+  if (String(env.SCAN_SUBNETS ?? '').trim()) {
+    const r = parseScanSubnets(env.SCAN_SUBNETS);
+    if ('error' in r) return { configured: '', source: 'SCAN_SUBNETS', error: r.error, line: `SCAN_SUBNETS: ${r.error}. Fix it and restart the agent; nothing is scanned until then.` };
+    return { configured: r.subnets.join(','), source: 'SCAN_SUBNETS',
+      line: `scan subnets: ${r.subnets.join(', ')} (SCAN_SUBNETS; interface detection off; unicast TCP/HTTP to each address)` };
+  }
+  const configured = String(env.AGENT_SUBNETS ?? '');
+  try {
+    const p = pick({ configured });
+    if (configured.trim()) return { configured, source: 'AGENT_SUBNETS', line: `scan subnets: ${p.subnets.join(', ')} (AGENT_SUBNETS)` };
+    return { configured, source: null, line: p.containerOnly
+      ? 'scan subnets: none (only the container\'s own network is visible; use host networking or set SCAN_SUBNETS)'
+      : `scan subnets: ${p.subnets.join(', ') || 'none found'} (detected from the network interfaces; detected again at each scan)` };
+  } catch (e) {
+    return { configured, source: configured.trim() ? 'AGENT_SUBNETS' : null, line: `scan subnets: ${e?.message || e}` };
+  }
+}
+
 /** The default-route interface on Linux (/proc/net/route), else null. */
 export function defaultRouteIface(routeText = safeRead('/proc/net/route')) {
   if (!routeText) return null;
