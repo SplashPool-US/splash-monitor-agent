@@ -3,6 +3,14 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] - 2026-12-09
+
+Shows a Splash Proxy's health on Monitor: whether it is connected to the pool and which miners mine through it, so Monitor can alert you when the proxy loses the pool. Also recognises Splash's LAN relays. Needs Splash Proxy 0.3 or later for the health part.
+
+### Added
+- Splash Proxy health: for each Splash Proxy found on the home network, the agent reads its status page every cycle (Splash Proxy 0.3 and later). It sends Monitor the proxy's state, whether its pool connection is up, when it last dropped, its uptime and hashrate, and for each miner connected through it (at most 32) the worker name, local IP, hashrate and share counts. Never payout addresses. Off when pool app detection is off.
+- Recognises Splash's LAN relays from their status page (ports 34346 and 34347, `GET /status`), with the port they listen on and the pool they forward to.
+
 ## [1.12.0] - 2026-12-05
 
 Adds a setting for the networks to scan, for agents that run behind NAT, such as on StartOS. Without it, nothing changes. The agent's log now says which networks it scans.
@@ -241,6 +249,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.13.0]: https://monitor.splashpool.us/changelog#agent-v1.13.0
 [1.12.0]: https://monitor.splashpool.us/changelog#agent-v1.12.0
 [1.11.2]: https://monitor.splashpool.us/changelog#agent-v1.11.2
 [1.11.1]: https://monitor.splashpool.us/changelog#agent-v1.11.1

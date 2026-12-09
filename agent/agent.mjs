@@ -17,7 +17,7 @@ import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 import { createPoolAppDetector } from './poolapps.mjs';
 
-export const AGENT_VERSION = '1.12.0';
+export const AGENT_VERSION = '1.13.0';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
@@ -308,9 +308,10 @@ export function createAgent(o) {
     ? createRelay(o.relay, { fetchImpl, now, log, resolveAxeUi: () => resolveAxeDgb((m) => { const k = m.split(':')[0]; if (netLogged.get(k) !== m) { netLogged.set(k, m); log(m); } }) })
     : null;
 
-  async function post(readings, checkins, samples, netdiff = null, poolChecks = [], relayEntries = [], apps = null) {
+  async function post(readings, checkins, samples, netdiff = null, poolChecks = [], relayEntries = [], apps = null, proxies = []) {
     const body = { v: 1, agent: { version: AGENT_VERSION }, readings, found: [...found.values()], checkins };
     if (apps) body.poolApps = apps;
+    if (proxies.length) body.proxies = proxies;
     if (netReport) body.net = netReport;
     if (netdiff) body.netdiff = netdiff;
     if (poolChecks.length) body.poolChecks = poolChecks;
@@ -370,7 +371,9 @@ export function createAgent(o) {
       }
       detectWasOn = on;
     }
-    const res = await post(readings, [...scanCheckins, ...checkins], samples, await readNetDiff(), poolChecks, relayEntries, apps);
+    let proxies = [];
+    if (poolApps && detectWasOn && typeof poolApps.proxies === 'function') { try { proxies = await poolApps.proxies(); } catch (e) { log(`proxy status: ${e?.message || e}`); } }
+    const res = await post(readings, [...scanCheckins, ...checkins], samples, await readNetDiff(), poolChecks, relayEntries, apps, proxies);
     if (!res.ok && apps && !apps.off) poolApps.reset(); // not delivered: detect again next cycle
     if (!res.ok && apps?.off) detectWasOn = null; // tell Monitor again next time
     return { ...res, scanned: due, readings: readings.length };

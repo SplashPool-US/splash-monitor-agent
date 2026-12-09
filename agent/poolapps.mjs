@@ -10,6 +10,11 @@
 //     miners already report; for Splash Proxy also the pool it forwards to (host and port, from its status page). Never logins, payout addresses, shares, worker names or other miners' data (Public Pool's
 //     /api/info lists other miners: it is read only to recognise the app).
 //   - Each host at most every DETECT_EVERY_MS.
+//   - Splash Proxy health (1.13+): a proxy found above has its status page read again every cycle; what goes to Monitor
+//     is its state (pool connection up or down, since when, last drop, uptime) and, for each miner connected through
+//     it (at most MAX_PROXY_MINERS), the worker name, local IP, hashrate and accepted/rejected shares: what Monitor
+//     already reads from the miners themselves. Never payout addresses (the proxy removes them; readProxyLive keeps
+//     only the fields above).
 // No dependencies.
 import os from 'node:os';
 import dns from 'node:dns/promises';
@@ -20,6 +25,8 @@ export const DETECT_TIMEOUT_MS = 3000;
 export const MAX_DETECT_HOSTS = 8;
 export const MAX_DETECT_BYTES = 64 * 1024;
 export const MAX_APPS = 20;
+export const MAX_PROXIES = 4;
+export const MAX_PROXY_MINERS = 32;
 
 /**
  * The fixed probe list: [port, path]. Each app's check runs on the replies of its own probes only.
@@ -30,6 +37,8 @@ export const MAX_APPS = 20;
  *   7152 /stats.json          DATUM gateway (its dashboard)
  *   3000 /api/about           AxeDGB (its UI, identified by its Server header)
  *   34256 /status             Splash Proxy 0.2+ (its own status page: app, version, role, upstream pool)
+ *   34346 /status             Splash LAN relay 1.1+, SV2 instance (listen port 3346 + 31000)
+ *   34347 /status             Splash LAN relay 1.1+, SV1 instance (listen port 3347 + 31000)
  */
 export const PROBES = Object.freeze([
   Object.freeze({ id: 'splash', port: 3334, path: '/api/site/poolstats' }),
@@ -39,6 +48,8 @@ export const PROBES = Object.freeze([
   Object.freeze({ id: 'datum', port: 7152, path: '/stats.json' }),
   Object.freeze({ id: 'axedgb', port: 3000, path: '/api/about' }),
   Object.freeze({ id: 'splash-proxy', port: 34256, path: '/status' }),
+  Object.freeze({ id: 'splash-relay-sv2', port: 34346, path: '/status' }),
+  Object.freeze({ id: 'splash-relay-sv1', port: 34347, path: '/status' }),
 ]);
 
 /** App types the agent can report, their role (Monitor's node types) and the stratum ports each one serves. */
@@ -50,6 +61,7 @@ export const APPS = Object.freeze({
   datum: { role: 'gateway', ports: [23334] },
   axedgb: { role: 'solo_pool', ports: [5678, 5679] },
   'splash-proxy': { role: 'proxy', ports: [34255] },
+  'splash-relay': { role: 'proxy', ports: [] }, // the port it listens on, from its status page
 });
 
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,23}$/;
@@ -90,6 +102,12 @@ export function matchProbe(id, reply) {
   if (id === 'splash-proxy') {
     if (!isObj(j) || j.app !== 'Splash Proxy' || j.role !== 'proxy') return null;
     return { app: 'splash-proxy', version: cleanVersion(j.version), upstream: cleanUpstream(j.upstream) };
+  }
+  if (id === 'splash-relay-sv2' || id === 'splash-relay-sv1') {
+    if (!isObj(j) || j.app !== 'Splash LAN relay' || j.role !== 'relay' || !isObj(j.listen)) return null;
+    const port = j.listen.port;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { app: 'splash-relay', version: cleanVersion(j.version), upstream: cleanUpstream(j.upstream), ports: [port] };
   }
   if (id === 'axedgb') {
     const m = /^willitmod-dev-dgb\/(\S+)/i.exec(String(reply.server ?? ''));
@@ -190,10 +208,45 @@ export function toReport(results) {
     for (const f of found) {
       const a = APPS[f.app];
       if (!a) continue;
-      for (const port of a.ports) apps.push({ host, port, type: a.type ?? f.app, version: f.version, role: a.role, ...(f.upstream ? { upstream: f.upstream } : {}) });
+      for (const port of f.ports ?? a.ports) apps.push({ host, port, type: a.type ?? f.app, version: f.version, role: a.role, ...(f.upstream ? { upstream: f.upstream } : {}) });
     }
   }
   return { hosts, apps: apps.slice(0, MAX_APPS) };
+}
+
+const finite = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
+const epoch = (x) => (Number.isInteger(x) && x > 1_500_000_000 && x < 10_000_000_000 ? x : null);
+const IP_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+/**
+ * The part of a Splash Proxy 0.3+ status page Monitor gets (pure): null when the page has no live part (0.2).
+ * Kept: the pool connection's state and times, the proxy's uptime and hashrate, and per miner (at most
+ * MAX_PROXY_MINERS) the worker name, local IP, hashrate and accepted/rejected shares. Everything else is dropped.
+ */
+export function readProxyLive(j) {
+  const l = isObj(j) ? j.live : null;
+  if (!isObj(l) || typeof l.up !== 'boolean') return null;
+  const out = { up: l.up, at: epoch(l.at), lastDrop: epoch(l.last_drop), downSince: l.up ? null : epoch(l.down_since) };
+  if (!l.up) return out;
+  const g = isObj(l.global) ? l.global : {};
+  out.uptimeSecs = count(g.uptime_secs);
+  out.hashrate = finite(g.sv1_clients?.total_hashrate);
+  out.totalMiners = count(g.sv1_clients?.total_clients);
+  const shares = new Map();
+  for (const c of Array.isArray(l.channels?.extended_channels) ? l.channels.extended_channels : []) {
+    if (isObj(c) && Number.isInteger(c.channel_id)) shares.set(c.channel_id, { accepted: count(c.shares_acknowledged), rejected: count(c.shares_rejected) });
+  }
+  out.miners = [];
+  for (const c of Array.isArray(l.clients?.items) ? l.clients.items : []) {
+    if (out.miners.length >= MAX_PROXY_MINERS) break;
+    if (!isObj(c)) continue;
+    const worker = typeof c.sv1_worker_name === 'string' ? c.sv1_worker_name.trim().slice(0, 64) : '';
+    const ip = typeof c.connection_ip === 'string' && IP_RE.test(c.connection_ip) && isPrivateIPv4(c.connection_ip) ? c.connection_ip : null;
+    const sh = shares.get(c.channel_id) ?? { accepted: null, rejected: null };
+    out.miners.push({ worker: worker || null, ip, hashrate: finite(c.hashrate), ...sh });
+  }
+  return out;
 }
 
 /**
@@ -230,6 +283,22 @@ export function createPoolAppDetector(o = {}) {
       }
       for (const h of [...cache.keys()]) if (!hosts.includes(h)) cache.delete(h);
       return toReport(hosts.map((h) => ({ host: h, found: cache.get(h)?.found ?? [] })));
+    },
+    /**
+     * Splash Proxy health, every cycle (1.13+): each proxy found by detect() has its status page read again.
+     * [{host, port, reachable, version, live}] (live: readProxyLive, null for a 0.2 proxy), or [] when none.
+     */
+    async proxies() {
+      const out = [];
+      for (const [h, e] of cache) {
+        const p = (e.found ?? []).find((f) => f.app === 'splash-proxy');
+        if (!p || out.length >= MAX_PROXIES) continue;
+        const ip = await resolvePrivate(h);
+        const reply = ip ? await (o.get ?? probeGet)(ip, 34256, '/status', { fetchImpl: o.fetchImpl }) : null;
+        const ok = matchProbe('splash-proxy', reply);
+        out.push({ host: h, port: APPS['splash-proxy'].ports[0], reachable: !!ok, version: ok?.version ?? p.version ?? null, live: ok ? readProxyLive(reply.json) : null });
+      }
+      return out;
     },
     reset() { cache.clear(); },
   };
