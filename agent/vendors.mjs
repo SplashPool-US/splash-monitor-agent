@@ -56,8 +56,16 @@ export function parseAvalonMM(s) {
 }
 const lastNum = (s) => { const p = String(s ?? '').trim().split(/\s+/).map(num).filter((x) => x != null); return p.length ? p[p.length - 1] : null; };
 
-/** Pools from a POOLS reply, by priority: [{slot, host, port, proto, user, key}] plus which one is active. */
-function poolsOf(reply) {
+/** A pool slot whose own last share is this recent is where the shares go now (activeByShares). */
+export const ACTIVE_SHARE_MS = 5 * 60 * 1000;
+
+/**
+ * Pools from a POOLS reply, by priority: [{slot, host, port, proto, user, key, alive, active, lastShareAt}] plus which
+ * one is active. Active: the pool the miner's own per-pool counters show shares going to now (a fresh "Last Share
+ * Time"), over its "Stratum Active" flag: Goldshell cgminer can keep flagging pool 1 while every share goes to the
+ * fallback (2026-12-11). Without fresh per-pool shares: the flagged pool, then the first alive one.
+ */
+export function poolsOf(reply, now = Date.now()) {
   const list = arr(reply, 'POOLS').map((p) => ({ ...p, prio: num(p.Priority) ?? num(p.POOL) ?? 0 })).sort((a, b) => a.prio - b.prio);
   const parsed = list.map((p) => {
     const url = String(p.URL ?? '');
@@ -74,11 +82,15 @@ function poolsOf(reply) {
       active: p['Stratum Active'] === true || p['Stratum Active'] === 'true' || p['Stratum Active'] === 'True',
       alive: p.Status === 'Alive',
       best: parseDiff(p['Best Share']),
-      lastShare: num(p['Last Share Time']),
+      lastShareAt: lastShareMs(num(p['Last Share Time']), now),
     };
   }).filter((p) => p.host);
-  const activeIdx = Math.max(0, parsed.findIndex((p) => p.active) >= 0 ? parsed.findIndex((p) => p.active) : parsed.findIndex((p) => p.alive));
-  const slots = parsed.slice(0, 2).map((p, i) => ({ slot: i === 0 ? 'primary' : 'fallback', host: p.host, port: p.port, proto: p.proto, user: p.user, key: p.key }));
+  const fresh = parsed.map((p, i) => ({ i, at: p.lastShareAt })).filter((x) => x.at != null && now - x.at <= ACTIVE_SHARE_MS).sort((a, b) => b.at - a.at);
+  const flagged = parsed.findIndex((p) => p.active);
+  const flaggedFresh = flagged >= 0 && fresh.some((x) => x.i === flagged);
+  const activeIdx = fresh.length && !flaggedFresh ? fresh[0].i : Math.max(0, flagged >= 0 ? flagged : parsed.findIndex((p) => p.alive));
+  const slots = parsed.slice(0, 2).map((p, i) => ({ slot: i === 0 ? 'primary' : 'fallback', host: p.host, port: p.port, proto: p.proto, user: p.user, key: p.key,
+    alive: p.alive, active: i === activeIdx, lastShareAt: p.lastShareAt }));
   const a = parsed[activeIdx] ?? null;
   const [p0, p1] = parsed;
   return {
@@ -139,7 +151,7 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.no
   const summary = arr(replies.summary, 'SUMMARY')[0] ?? null;
   const stats = arr(replies.stats, 'STATS');
   const devs = arr(replies.devs, 'DEVS');
-  const pl = poolsOf(replies.pools);
+  const pl = poolsOf(replies.pools, now);
   const details = arr(replies.devdetails, 'DEVDETAILS');
   const temps = arr(replies.temps, 'TEMPS');
   const fanList = arr(replies.fans, 'FANS').map((f) => pos(f.RPM)).filter((f) => f != null && f > 0);
@@ -260,7 +272,7 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.no
     protocol: `cgminer:${vendor}`,
     bestDiff: null, // CGMiner's Best Share is since its start, not all-time
     bestSessionDiff: (summary ? parseDiff(summary['Best Share']) : null) ?? pl.best,
-    lastShareAt: a ? lastShareMs(a.lastShare, now) : null,
+    lastShareAt: a ? a.lastShareAt : null,
     networkDiff: null,
     blockHeight: null,
   };

@@ -3,6 +3,18 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.14.0] - 2026-12-17
+
+Reads AxeOS 2.16 miners that are set to need a password. Such a miner now shows as "Password needed" on Monitor instead of going offline, and if you enter its password on the dashboard, the agent keeps it on your computer and reads the miner again. Also reads the pool a Goldshell is really mining on from its share counters.
+
+### Added
+- StartOS package: a security policy (SECURITY.md) that says how to report a vulnerability (support@splashpool.us). Start9 accepted it into its Community Registry copy of the package on 2026-12-10.
+- AxeOS 2.16 miner passwords. AxeOS 2.16 can be set to need a password before it answers ("Require auth for read"). Such a miner is now reported as "password needed" (or "password wrong") instead of disappearing, so Monitor no longer calls it offline. If you enter its password on the dashboard, the agent receives it once from Monitor, keeps it on its own computer (readable only by the agent) and uses it only to read that miner's status. It is never logged and never sent back. The agent still never changes a miner's settings.
+
+### Changed
+- Goldshell and other CGMiner miners: the pool the miner is really mining on is now read from each pool's own share counters, not only from the miner's "active" flag. Some Goldshells keep flagging their first pool while every share goes to the backup; Monitor now sees that they're on the backup. The agent also sends each pool slot's state (alive, getting shares, last share time).
+- While a miner is on its backup pool, the agent also checks that its main pool answers (a plain connection, closed at once; nothing is sent), at most every 10 minutes. Monitor uses it to tell you when a miner stays on its backup after the main pool is back.
+
 ## [1.13.0] - 2026-12-09
 
 Shows a Splash Proxy's health on Monitor: whether it is connected to the pool and which miners mine through it, so Monitor can alert you when the proxy loses the pool. Also recognises Splash's LAN relays. Needs Splash Proxy 0.3 or later for the health part.
@@ -249,6 +261,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.14.0]: https://monitor.splashpool.us/changelog#agent-v1.14.0
 [1.13.0]: https://monitor.splashpool.us/changelog#agent-v1.13.0
 [1.12.0]: https://monitor.splashpool.us/changelog#agent-v1.12.0
 [1.11.2]: https://monitor.splashpool.us/changelog#agent-v1.11.2

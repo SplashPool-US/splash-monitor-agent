@@ -22,6 +22,7 @@ import { ALLOWED_COMMANDS } from './cgminer.mjs';
 import { RPC_METHODS } from './netsource.mjs';
 import { loadToken, writeStatus, detectPoolsOn, envDetectPools, tokenId } from './statefile.mjs';
 import { scanSetting } from './net.mjs';
+import { createPasswordStore } from './minerauth.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
@@ -41,6 +42,10 @@ fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const secretFile = path.join(stateDir, 'secret');
 if (!fs.existsSync(secretFile)) fs.writeFileSync(secretFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
 const secret = fs.readFileSync(secretFile, 'utf8').trim();
+// Miner passwords (1.14, opt-in per miner; agent/minerauth.mjs): next to the identity, mode 600. AGENT_KEEP_DIR, when
+// set, is a folder that survives a reboot for installs whose AGENT_STATE_DIR is in RAM (the Pi image).
+const keepDir = (process.env.AGENT_KEEP_DIR || '').trim() || stateDir;
+const passwords = createPasswordStore({ file: path.join(keepDir, 'miner-passwords.json'), log });
 const heartbeatFile = path.join(stateDir, 'heartbeat'); // read by agent/healthcheck.mjs (container HEALTHCHECK)
 const beat = () => { try { fs.writeFileSync(heartbeatFile, String(Date.now()), { mode: 0o600 }); } catch { /* read-only state dir: no healthcheck */ } };
 
@@ -65,6 +70,7 @@ const newAgent = (token) => createAgent({
   netdiff: netdiffOn.length ? netdiff : null,
   relay: relayOn.length ? relay : null,
   secret,
+  passwords,
   token,
   url,
   subnets: scan.configured,

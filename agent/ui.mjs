@@ -284,7 +284,7 @@ export function createUiServer(o) {
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Splash Monitor Agent</title><style>${CSS}</style><script src="/ui.js" defer></script></head><body data-phase="${c.phase}"><main>
 <h1>💧 Splash Monitor Agent</h1>
-<p class="muted">Finds the miners on your home network, reads them once a minute and reports to <a href="${monitor}/dashboard" target="_blank" rel="noreferrer">your Monitor dashboard</a>. Read-only: it never logs in to a miner or changes anything.</p>
+<p class="muted">Finds the miners on your home network, reads them once a minute and reports to <a href="${monitor}/dashboard" target="_blank" rel="noreferrer">your Monitor dashboard</a>. Read-only: it never changes anything on a miner, and logs in to one only with a password you give it on the dashboard.</p>
 ${msg}
 ${statusBlock(c, state)}
 ${containerWarn}

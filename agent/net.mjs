@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { looksLikeHammer } from './hammer.mjs';
 import { vendorFromWeb, pageTitle } from './fingerprint.mjs';
+import { basicAuth, validPassword } from './minerauth.mjs';
 
 export const INFO_PATH = '/api/system/info';
 export const HAMMER_PATHS = ['/v2/device/info', '/v2/device/status', '/v2/miner/status'];
@@ -182,7 +183,7 @@ export function httpGetJson(ip, reqPath, opts = {}) {
   if (!READ_PATHS.includes(reqPath)) return Promise.resolve(null);
   return httpGet(ip, reqPath, opts).then((r) => {
     if (!r) return null;
-    if (r.status !== 200 || r.truncated) return { status: r.status, data: null };
+    if (r.status !== 200 || r.truncated) return { status: r.status, data: null, ...(r.status === 401 ? { headers: { 'www-authenticate': r.headers['www-authenticate'] } } : {}) };
     try {
       const d = JSON.parse(r.body);
       return { status: 200, data: d && typeof d === 'object' && !Array.isArray(d) ? d : null };
@@ -222,7 +223,7 @@ export async function getGoldshellStatus(ip, opts = {}) {
 }
 
 /** The one HTTP request function: GET only, allowlisted paths only, private IPv4 only. */
-function httpGet(ip, reqPath, { timeoutMs = 1500, _port = 80, _allowLoopback = false, maxBytes = MAX_BODY_BYTES, keepPartial = false } = {}) {
+function httpGet(ip, reqPath, { timeoutMs = 1500, _port = 80, _allowLoopback = false, maxBytes = MAX_BODY_BYTES, keepPartial = false, password = null } = {}) {
   if (!READ_PATHS.includes(reqPath) && reqPath !== FINGERPRINT_PATH) return Promise.resolve(null);
   const loopbackOk = _allowLoopback && ip === '127.0.0.1';
   if (!isPrivateIPv4(ip) && !loopbackOk) return Promise.resolve(null);
@@ -234,7 +235,11 @@ function httpGet(ip, reqPath, { timeoutMs = 1500, _port = 80, _allowLoopback = f
       port: _port,
       path: reqPath,
       method: 'GET',
-      headers: { accept: reqPath === FINGERPRINT_PATH ? 'text/html' : 'application/json', 'user-agent': 'splash-monitor-agent' },
+      headers: {
+        accept: reqPath === FINGERPRINT_PATH ? 'text/html' : 'application/json', 'user-agent': 'splash-monitor-agent',
+        // Agent 1.14 (task 074): a miner password the owner gave Monitor, only to AxeOS's info page (agent/minerauth.mjs).
+        ...(password && reqPath === INFO_PATH && validPassword(password) ? { authorization: basicAuth(password) } : {}),
+      },
       timeout: timeoutMs,
       agent: false,
     }, (res) => {
@@ -260,7 +265,7 @@ function httpGet(ip, reqPath, { timeoutMs = 1500, _port = 80, _allowLoopback = f
   });
 }
 
-/** AxeOS: GET /api/system/info → {status, data} | null (no HTTP answer). */
+/** AxeOS: GET /api/system/info → {status, data, headers?} | null (no HTTP answer). opts.password: AxeOS 2.16 Basic auth. */
 export const probeInfo = (ip, opts) => httpGetJson(ip, INFO_PATH, opts);
 
 /** AxeOS: the parsed /api/system/info object, or null. */

@@ -1,6 +1,8 @@
-// Fallback pool reachability: a plain TCP connect to each miner's fallback pool (host:port from the miner's
-// own settings), closed as soon as it opens. Nothing is sent: no stratum, no login, no shares. LAN and
-// public hosts alike. Each distinct host:port at most every POOL_CHECK_EVERY_MS.
+// Pool reachability: a plain TCP connect to each miner's fallback pool, and (next release) to its primary pool while
+// the miner is on its fallback (host:port from the miner's own settings), closed as soon as it opens. Nothing is
+// sent: no stratum, no login, no shares. LAN and public hosts alike. Each distinct host:port at most every
+// POOL_CHECK_EVERY_MS. The primary check tells Monitor the main pool is back up, for the "stuck on the backup pool"
+// alert (Goldshells don't return to pool 1 on their own).
 import net from 'node:net';
 
 export const POOL_CHECK_EVERY_MS = 10 * 60 * 1000;
@@ -10,7 +12,7 @@ const HOST_RE = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
 
 const cleanHost = (h) => String(h ?? '').trim().toLowerCase().replace(/^stratum\+(tcp|ssl|tls):\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
 
-/** The fallback pools worth checking: distinct host:port, not the same as the miner's primary. */
+/** The pools worth checking: each fallback (distinct host:port, not the miner's primary), then the primary of each miner on its fallback now. */
 export function fallbackTargets(readings) {
   const out = new Map();
   for (const r of Array.isArray(readings) ? readings : []) {
@@ -21,6 +23,15 @@ export function fallbackTargets(readings) {
     const host = cleanHost(f.host); const port = Number(f.port);
     if (!HOST_RE.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) continue;
     if (p && cleanHost(p.host) === host && Number(p.port) === port) continue;
+    out.set(`${host}:${port}`, { host, port });
+  }
+  // On its fallback now: is the primary back? (After the fallbacks, so a full list still checks every fallback.)
+  for (const r of Array.isArray(readings) ? readings : []) {
+    if (r?.fallback !== true || r?.fallbackSame === true) continue;
+    const p = (Array.isArray(r.pools) ? r.pools : []).find((x) => x?.slot === 'primary');
+    if (!p) continue;
+    const host = cleanHost(p.host); const port = Number(p.port);
+    if (!HOST_RE.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) continue;
     out.set(`${host}:${port}`, { host, port });
   }
   return [...out.values()].slice(0, MAX_POOL_CHECKS);
