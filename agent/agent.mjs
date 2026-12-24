@@ -20,7 +20,7 @@ import { createRelay } from './relay.mjs';
 import { createPoolAppDetector } from './poolapps.mjs';
 import { createPasswordStore, isPasswordChallenge, validPassword } from './minerauth.mjs';
 
-export const AGENT_VERSION = '1.14.0';
+export const AGENT_VERSION = '1.14.2';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;

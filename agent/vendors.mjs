@@ -138,6 +138,25 @@ export function goldshellAlgo(algoname, model, { settingFailed = false } = {}) {
   return 'other';
 }
 
+/** Antminer series (the letters before the number) that don't mine SHA-256. 'other': an algorithm Monitor doesn't know. */
+const ANTMINER_SERIES = Object.freeze({
+  L: 'scrypt', A: 'blake2b', KA: 'blake2s',
+  KS: 'other', K: 'other', Z: 'other', E: 'other', D: 'other', DR: 'other', HS: 'other', X: 'other', B: 'other', AL: 'other',
+});
+const SHA256_SERIES = Object.freeze(['S', 'T', 'R', 'V']);
+
+/**
+ * An Antminer's algo from its model ("Antminer L11 Pro" -> scrypt). A series we don't know is 'other', never Bitcoin,
+ * when the name says Antminer; without a readable model, or on another maker's miner running LuxOS, it stays sha256.
+ */
+export function antminerAlgo(model) {
+  const m = /^(?:bitmain\s+)?(antminer\s+)?([a-z]+)\d/i.exec(String(model ?? '').trim());
+  if (!m) return 'sha256';
+  const series = m[2].toUpperCase();
+  if (SHA256_SERIES.includes(series)) return 'sha256';
+  return ANTMINER_SERIES[series] ?? (m[1] ? 'other' : 'sha256');
+}
+
 /**
  * Map the replies of one miner into a reading. Throws if the essentials (a hashrate) are
  * missing, so the caller can report a parse failure.
@@ -195,7 +214,7 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.no
       if (uptimeS == null) uptimeS = pos(s1.Elapsed);
       if (chipTemp == null) chipTemp = maxOf(temps.map((t) => temp(t.Chip)));
       if (!fans.length) fans = fanList;
-      if (model && /\bL[379]\b/i.test(model)) algo = 'scrypt';
+      algo = antminerAlgo(model);
       break;
     }
     case 'braiins': {

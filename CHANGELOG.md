@@ -3,6 +3,13 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.14.2] - 2026-12-24
+
+Reads an Antminer L11 as a Scrypt miner instead of a Bitcoin miner. Antminers for other coins (KS, KA, Z, E, D and more) are no longer taken for Bitcoin miners either. Nothing else changed since 1.14.0.
+
+### Fixed
+- An Antminer L11 is read as a Scrypt miner, and Antminers for other coins (KS, KA, Z, E, D and more) are no longer taken for Bitcoin miners. The L3, L7 and L9 were already read as Scrypt. Not yet tested on a real L11.
+
 ## [1.14.0] - 2026-12-17
 
 Reads AxeOS 2.16 miners that are set to need a password. Such a miner now shows as "Password needed" on Monitor instead of going offline, and if you enter its password on the dashboard, the agent keeps it on your computer and reads the miner again. Also reads the pool a Goldshell is really mining on from its share counters.
@@ -261,6 +268,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.14.2]: https://monitor.splashpool.us/changelog#agent-v1.14.2
 [1.14.0]: https://monitor.splashpool.us/changelog#agent-v1.14.0
 [1.13.0]: https://monitor.splashpool.us/changelog#agent-v1.13.0
 [1.12.0]: https://monitor.splashpool.us/changelog#agent-v1.12.0
