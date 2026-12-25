@@ -3,6 +3,16 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.14.3] - 2026-12-25
+
+Security fix: the agent no longer keeps or sends miner passwords. In 1.14.0 and 1.14.2, a saved miner password could reach another device on your network after the miner changed its address. If you entered a miner's password on the dashboard, update the agent, then change that password on the miner.
+
+### Security
+- Security improvements.
+
+### Changed
+- AxeOS 2.16 miners are no longer read with a saved password. When it starts, the agent deletes the passwords an earlier version saved, and it ignores any that Monitor sends. A miner that needs a password still shows as "Password needed"; to read it again, turn off "Require auth for read" on the miner.
+
 ## [1.14.2] - 2026-12-24
 
 Reads an Antminer L11 as a Scrypt miner instead of a Bitcoin miner. Antminers for other coins (KS, KA, Z, E, D and more) are no longer taken for Bitcoin miners either. Nothing else changed since 1.14.0.
@@ -268,6 +278,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.14.3]: https://monitor.splashpool.us/changelog#agent-v1.14.3
 [1.14.2]: https://monitor.splashpool.us/changelog#agent-v1.14.2
 [1.14.0]: https://monitor.splashpool.us/changelog#agent-v1.14.0
 [1.13.0]: https://monitor.splashpool.us/changelog#agent-v1.13.0

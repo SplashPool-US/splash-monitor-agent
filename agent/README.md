@@ -5,12 +5,10 @@ Splash Monitor dashboard. It only connects out; you don't open any ports.
 
 **Read-only.** It only sends HTTP GETs to a fixed list of status paths and nine read commands on the
 miner API (port 4028: version, summary, stats, estats, pools, devs, devdetails, temps, fans). It never
-changes settings and never restarts or updates anything. It logs in to a miner only if you choose to:
-an AxeOS miner (2.16+) can be set to need a password before it answers. The agent then reports it as
-"password needed"; if you enter that password on the miner's row on the dashboard, Monitor passes it
-once to this agent, which keeps it in `miner-passwords.json` in its state folder (mode 600; on the Pi
-image `/var/lib/splash-monitor`) and sends it only with its status read of that miner
-(`Authorization: Basic`, as AxeOS asks). It is never logged and never sent back to Monitor.
+changes settings, never restarts or updates anything and never logs in to a miner. An AxeOS miner (2.16+) can
+be set to need a password before it answers: the agent then reports it as "password needed" and can't read it
+until you turn that setting off on the miner. Versions 1.14.0 to 1.14.2 could keep a miner's password and use it;
+since 1.14.3 the agent keeps and sends none, and deletes `miner-passwords.json` from its state folder when it starts.
 
 **What it sends.** Your miners' readings (hashrate, temperatures, fans, errors, pool settings) and
 their local IP addresses, to your account only. MAC addresses are turned into an anonymous ID with a

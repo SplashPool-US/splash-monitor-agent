@@ -1,8 +1,7 @@
 // Splash Monitor local agent: finds miners on the LAN, reads them once a minute, and posts
 // the readings to the Monitor. Read-only toward miners: fixed HTTP GETs (net.mjs) and nine
-// read commands on the CGMiner API, TCP 4028 (cgminer.mjs). No logins. One opt-in exception (1.14): an AxeOS miner
-// whose page asks for a password is read with the password its owner gave Monitor for it (agent/minerauth.mjs), kept
-// only on this machine; without one, the miner is reported as "password needed" rather than lost.
+// read commands on the CGMiner API, TCP 4028 (cgminer.mjs). No logins: an AxeOS miner whose page asks for a password is
+// reported as "password needed" rather than lost (agent/minerauth.mjs).
 // Also reports, per post: miners it found but cannot read (unknown / API off / login only),
 // one anonymous check-in per miner read (sanity.mjs), and, only when the user asks for it on
 // the dashboard, a scrubbed raw sample of one unknown device (scrub.mjs). No dependencies.
@@ -18,9 +17,9 @@ import { collectNetDiff, findAxeDgbUi, isAxeDgbUi, AXEDGB_AUTO_BASE } from './ne
 import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 import { createPoolAppDetector } from './poolapps.mjs';
-import { createPasswordStore, isPasswordChallenge, validPassword } from './minerauth.mjs';
+import { isPasswordChallenge } from './minerauth.mjs';
 
-export const AGENT_VERSION = '1.14.2';
+export const AGENT_VERSION = '1.14.3';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
@@ -29,7 +28,7 @@ export const MAX_SAMPLE_BYTES = 100 * 1024; // matches the server's limit
 const KIND = Symbol('kind'); // device type, kept on the reading object but never serialized
 const VENDOR = Symbol('vendor');
 const FAILED = Symbol('parse-failed');
-const AUTH = Symbol('auth'); // a read the miner refused for want of a password: 'needed' (none sent) | 'wrong'
+const AUTH = Symbol('auth'); // a read the miner refused for want of a password: 'needed'
 /** A 4028 error reply that means "the API is switched off" (wording varies; not verified on real devices). */
 export const API_OFF_RE = /\b(api|command)\b.*\b(disabled|not enabled|turned off|is off)\b|permission denied|access denied|not allowed|privilege/i;
 
@@ -90,8 +89,6 @@ export function createAgent(o) {
   let scanCheckins = [];   // check-ins for parse failures seen during the last scan
   let sampleKeys = [];     // devices the user asked a sample for (from the last post's reply)
   const ipKey = (ip) => deviceKeyFor(o.secret, {}, ip);
-  /** Miner passwords (1.14): device key → password, from Monitor's replies; kept by index.mjs in a 600 file. */
-  const passwords = o.passwords ?? createPasswordStore();
   const axeosReading = (ip, data) => Object.assign(normalize(data, { ip, deviceKey: deviceKeyFor(o.secret, data, ip) }), { [KIND]: 'axeos' });
 
   async function readHammer(ip) {
@@ -143,36 +140,23 @@ export function createAgent(o) {
     }
   }
 
-  /** Read a known device (polls). An AxeOS miner that asks for a password: its saved one, if any. */
-  async function read(ip, d, key) {
+  /** Read a known device (polls). */
+  async function read(ip, d) {
     if (d.kind === 'hammer') return readHammer(ip);
     if (d.kind === 'cgminer') return cg ? readCgminer(ip, d.vendor) : null;
-    const pw = key ? passwords.get(key) : null;
-    const r = await probe(ip, pw ? { password: pw } : undefined);
+    const r = await probe(ip);
     if (r?.status === 200 && looksLikeAxeOS(r.data)) return axeosReading(ip, r.data);
-    if (isPasswordChallenge(r)) return { [AUTH]: pw ? 'wrong' : 'needed' };
+    if (isPasswordChallenge(r)) return { [AUTH]: 'needed' };
     return null;
   }
 
   /**
-   * Scan: an address that asks for a password. Try the passwords last used there (or given for that address), at most
-   * three; a miner read this way keeps its password under its own device key.
-   * @returns {{reading?: object, found?: object}|null} null when it is a miner the agent already polls (the poll reports it)
+   * Scan: an address that asks for a password.
+   * @returns {{found: object}|null} null when it is a miner the agent already polls (the poll reports it)
    */
-  async function scanLocked(ip) {
-    let sent = false;
-    for (const c of passwords.candidatesFor(ip, ipKey(ip))) {
-      sent = true;
-      const r = await probe(ip, { password: c.password });
-      if (r?.status === 200 && looksLikeAxeOS(r.data)) {
-        const reading = axeosReading(ip, r.data);
-        if (c.key !== reading.deviceKey) { passwords.set(reading.deviceKey, c.password, ip); if (c.key === ipKey(ip)) passwords.remove(c.key); }
-        else passwords.noteIp(c.key, ip);
-        return { reading };
-      }
-    }
+  function scanLocked(ip) {
     for (const d of devices.values()) if (d.ip === ip && d.kind === 'axeos') return null;
-    return { found: { deviceKey: ipKey(ip), ip, vendor: 'axeos', state: 'password', reason: sent ? 'password-wrong' : 'password-needed', title: null, ports: [80] } };
+    return { found: { deviceKey: ipKey(ip), ip, vendor: 'axeos', state: 'password', reason: 'password-needed', title: null, ports: [80] } };
   }
 
   /**
@@ -182,7 +166,7 @@ export function createAgent(o) {
   async function scanHost(ip) {
     const r = await probe(ip);
     if (r?.status === 200 && looksLikeAxeOS(r.data)) return { reading: axeosReading(ip, r.data) };
-    if (isPasswordChallenge(r)) { const x = await scanLocked(ip); if (x) return x; }
+    if (isPasswordChallenge(r)) { const x = scanLocked(ip); if (x) return x; }
     if (r) { const h = await readHammer(ip); if (h) return { reading: h }; }
     if (!cg) return null;
     // Found but not readable: also its web page's title and which of the checked ports answered (for support requests).
@@ -260,8 +244,8 @@ export function createAgent(o) {
   async function poll() {
     const checkins = [];
     const out = await mapLimit([...devices.entries()], 8, async ([key, d]) => {
-      const r = await read(d.ip, d, key);
-      // It answers, but wants a password: same place, so no rescan; Monitor shows "password needed" / "wrong", not offline.
+      const r = await read(d.ip, d);
+      // It answers, but wants a password: same place, so no rescan; Monitor shows "password needed", not offline.
       if (r && r[AUTH]) { d.fails = 0; return { deviceKey: key, ip: d.ip, ok: false, auth: r[AUTH] }; }
       if (r && r[FAILED]) {
         checkins.push(checkinFor({ parseFailed: true, ...r }));
@@ -269,7 +253,7 @@ export function createAgent(o) {
         if (d.fails >= 2) rescanWanted = true;
         return { deviceKey: key, ip: d.ip, ok: false };
       }
-      if (r && r.deviceKey === key) { d.fails = 0; if (passwords.get(key)) passwords.noteIp(key, r.ip); checkins.push(checkinFor(r)); return r; }
+      if (r && r.deviceKey === key) { d.fails = 0; checkins.push(checkinFor(r)); return r; }
       if (r) { devices.set(r.deviceKey, { ip: r.ip, fails: 0, kind: r[KIND], vendor: r[VENDOR] }); } // a different miner took this IP
       d.fails++;
       if (d.fails >= 2) rescanWanted = true; // maybe it got a new IP
@@ -369,28 +353,8 @@ export function createAgent(o) {
     const note = dropped.length ? `netdiff not accepted: ${dropped.join('; ').slice(0, 300)}` : '';
     if (note !== (netLogged.get('push') ?? '')) { netLogged.set('push', note); if (note) log(note); }
     if (relay) relay.setWants(j.relayWant); // what the server wants relayed next (allowlisted, configured sources only)
-    takePasswords(j.minerPasswords);
     sampleKeys = Array.isArray(j.sampleRequests) ? j.sampleRequests.filter((k) => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k)).slice(0, 1) : []; // one per post; the server asks again for the rest
     return { ok: true, scanRequested: !!j.scanRequested };
-  }
-
-  /**
-   * Monitor's reply may carry miner passwords the owner just entered or removed (1.14): [{deviceKey, password|null}],
-   * each sent once. Only for miners this agent knows (polled or found). The password itself is never logged.
-   */
-  function takePasswords(list) {
-    if (!Array.isArray(list)) return;
-    for (const x of list.slice(0, 20)) {
-      if (!x || typeof x.deviceKey !== 'string' || !/^[0-9a-f]{64}$/.test(x.deviceKey)) continue;
-      const d = devices.get(x.deviceKey) ?? found.get(x.deviceKey);
-      if (!d) continue;
-      if (x.password === null) { passwords.remove(x.deviceKey); log(`miner ${d.ip}: password removed (from Monitor)`); }
-      else if (validPassword(x.password)) {
-        passwords.set(x.deviceKey, x.password, d.ip);
-        log(`miner ${d.ip}: password saved (from Monitor); it is used to read this miner only`);
-        if (!devices.has(x.deviceKey)) rescanWanted = true; // a found miner: read it at the next scan (within minutes)
-      }
-    }
   }
 
   /** One cycle: scan when due (or asked for), read all known miners, collect asked-for samples, post. */
