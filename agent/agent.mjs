@@ -1,29 +1,49 @@
 // Splash Monitor local agent: finds miners on the LAN, reads them once a minute, and posts
-// the readings to the Monitor. Read-only toward miners: fixed HTTP GETs (net.mjs) and nine
+// the readings to the Monitor. Read-only toward miners: fixed HTTP GETs (net.mjs) and ten
 // read commands on the CGMiner API, TCP 4028 (cgminer.mjs). No logins: an AxeOS miner whose page asks for a password is
 // reported as "password needed" rather than lost (agent/minerauth.mjs).
+// One opt-in change (1.16, off unless "Miner control" is turned on on this machine): the hashrate split of a LuxOS
+// miner's own pool groups, when its owner asks for it on the dashboard (agent/luxsplit.mjs). Nothing else is ever changed.
 // Also reports, per post: miners it found but cannot read (unknown / API off / login only),
 // one anonymous check-in per miner read (sanity.mjs), and, only when the user asks for it on
 // the dashboard, a scrubbed raw sample of one unknown device (scrub.mjs). No dependencies.
 import crypto from 'node:crypto';
 import { normalize, looksLikeAxeOS } from './axeos.mjs';
 import { normalizeHammer } from './hammer.mjs';
-import { probeInfo, getHammer as netGetHammer, webFingerprint as netWebFingerprint, getGoldshellStatus as netGoldshell, hostsOf, mapLimit, pickSubnets } from './net.mjs';
-import { cgminerCommand, replyStatus, ALLOWED_COMMANDS } from './cgminer.mjs';
+import { probeInfo, getHammer as netGetHammer, webFingerprint as netWebFingerprint, getGoldshellStatus as netGoldshell, hostsOf, mapLimit, pickSubnets, neighborMac, within } from './net.mjs';
+import { cgminerCommand, replyStatus, SAMPLE_COMMANDS } from './cgminer.mjs';
+import { luxosGroupQuota } from './luxwrite.mjs';
+import { setSplit, cleanSplitRequests } from './luxsplit.mjs';
 import { identifyVendor, normalizeCgminer, guessIdentity, macOf, VENDORS } from './vendors.mjs';
 import { checkinFor } from './sanity.mjs';
 import { scrubSample } from './scrub.mjs';
+import { createAppReporter } from './appreport.mjs';
 import { collectNetDiff, findAxeDgbUi, isAxeDgbUi, AXEDGB_AUTO_BASE } from './netsource.mjs';
 import { createPoolChecker } from './poolcheck.mjs';
 import { createRelay } from './relay.mjs';
 import { createPoolAppDetector } from './poolapps.mjs';
+import { createHomeApps } from './homeapps.mjs';
 import { isPasswordChallenge } from './minerauth.mjs';
 
-export const AGENT_VERSION = '1.14.3';
+export const AGENT_VERSION = '1.16.0';
 /** How often the agent may look for AxeDGB at a new address while it doesn't answer. */
 const AXEDGB_SEARCH_MS = 30 * 60 * 1000;
 export const SCAN_CONCURRENCY = 32;
 export const RESCAN_MIN_MS = 5 * 60 * 1000;
+/** The longest one device may take: a poll of a known miner, and a scan of one address. */
+export const READ_MS = 25 * 1000;
+export const SCAN_HOST_MS = 40 * 1000;
+/** Limits on what is kept, so that no device can fill the list: in all (Monitor takes 1024), and miners an address had before. */
+export const MAX_DEVICES = 1000;
+export const MAX_DISPLACED = 3;
+/** Monitor refuses a post with more check-ins than this. */
+export const MAX_CHECKINS = 128;
+/**
+ * A second scan this long after the agent's first one (Dec 17 2026, Pi 5 power-cut test: the scan right after a boot
+ * found 4 of 8 miners, and the agent reads only the miners its scans found, so the other 4 went unread until the next
+ * scan, 30 minutes later). Right after a power cut, miners and the network may still be starting.
+ */
+export const STARTUP_RECHECK_MS = 2 * 60 * 1000;
 export const MAX_SAMPLE_BYTES = 100 * 1024; // matches the server's limit
 const KIND = Symbol('kind'); // device type, kept on the reading object but never serialized
 const VENDOR = Symbol('vendor');
@@ -31,6 +51,34 @@ const FAILED = Symbol('parse-failed');
 const AUTH = Symbol('auth'); // a read the miner refused for want of a password: 'needed'
 /** A 4028 error reply that means "the API is switched off" (wording varies; not verified on real devices). */
 export const API_OFF_RE = /\b(api|command)\b.*\b(disabled|not enabled|turned off|is off)\b|permission denied|access denied|not allowed|privilege/i;
+
+/**
+ * Keep a post under the server's 256 KB: with very many miners, the pool lists of those that aren't split go first, then
+ * all, then the largest readings (Monitor would refuse the whole post).
+ */
+export const MAX_POST_BYTES = 240 * 1024;
+export function fitBody(body) {
+  const size = (s) => Buffer.byteLength(s);
+  let s = JSON.stringify(body);
+  const without = (keep) => JSON.stringify({ ...body, readings: body.readings.map((r) => {
+    if (!r.poolList || keep(r)) return r;
+    const { poolList: _l, poolGroups: _g, ...rest } = r;
+    return rest;
+  }) });
+  if (size(s) > MAX_POST_BYTES) s = without((r) => (r.poolGroups?.length ?? 0) > 1);
+  if (size(s) > MAX_POST_BYTES) s = without(() => false);
+  if (size(s) > MAX_POST_BYTES) {
+    const b = JSON.parse(s);
+    let over = size(s) - MAX_POST_BYTES;
+    const drop = new Set();
+    for (const [i, n] of b.readings.map((r, i) => [i, size(JSON.stringify(r)) + 1]).sort((x, y) => y[1] - x[1])) {
+      if (over <= 0) break;
+      drop.add(i); over -= n;
+    }
+    s = JSON.stringify({ ...b, readings: b.readings.filter((_, i) => !drop.has(i)) });
+  }
+  return s;
+}
 
 /** Device key: HMAC of the MAC (or the IP when none is readable) with the agent's own secret; the server never sees either. */
 export function deviceKeyFor(secret, info, ip) {
@@ -46,7 +94,10 @@ export function deviceKeyFor(secret, info, ip) {
  *   netdiff?: {btcRpc?: {url, conf}|null, tbtcRpc?: {url, conf}|null, axedgbUi?: string|null, datumUrl?: string|null}|null,
  *   readFile?: (f: string) => string, poolCheck?: ((readings: object[]) => Promise<object[]>)|null,
  *   relay?: {splash?: string|null, testnet?: string|null, datum?: string|null, axedgb?: boolean}|null,
- *   detectPools?: () => boolean, poolApps?: ReturnType<typeof createPoolAppDetector>|null}} o
+ *   detectPools?: () => boolean, poolApps?: ReturnType<typeof createPoolAppDetector>|null,
+ *   control?: () => boolean, splitWrite?: typeof luxosGroupQuota|null}} o
+ *   control / splitWrite (1.16+): "Miner control", off unless control() says on (agent/luxsplit.mjs). Off in tests
+ *   unless splitWrite is injected.
  *   detectPools / poolApps (1.10+): pool app detection (agent/poolapps.mjs), on unless detectPools() says off. Read-only
  *   GETs of fixed status pages on home-network pool hosts the miners point at; only type, version and role are sent.
  *   Off in tests unless poolApps is injected.
@@ -70,13 +121,25 @@ export function createAgent(o) {
   const poolCheck = o.poolCheck !== undefined ? o.poolCheck : injected ? null : createPoolChecker({ now: () => (o.now ? o.now() : Date.now()) });
   const fetchImpl = o.fetchImpl ?? fetch;
   const poolApps = o.poolApps !== undefined ? o.poolApps : injected ? null : createPoolAppDetector({ now: () => (o.now ? o.now() : Date.now()) });
+  // Nodes & Pools (agent/homeapps.mjs): what runs on this machine itself; follows detectPools. Off in tests unless injected.
+  const homeApps = o.homeApps !== undefined ? o.homeApps : injected ? null : createHomeApps({ now: () => (o.now ? o.now() : Date.now()), log: o.log });
+  // Unrecognized pool apps (agent/appreport.mjs): follows detectPools. Off in tests unless injected.
+  const appReporter = o.appReporter !== undefined ? o.appReporter : injected ? null : createAppReporter({ now: () => (o.now ? o.now() : Date.now()), log: o.log, agentVersion: AGENT_VERSION });
+  let appReportAsks = [];  // unknown pool ports the user asked a report for (from the last post's reply)
   const detectPools = o.detectPools ?? (() => true);
+  const splitWrite = o.splitWrite !== undefined ? o.splitWrite : injected ? null : (ip, g, q) => luxosGroupQuota(ip, g, q);
+  const controlOn = () => !!(o.control && o.control() && cg && splitWrite);
+  let splitAsks = [];    // split changes Monitor's last reply asked for
+  let splitResults = []; // their results, sent with the next post
   let detectWasOn = null; // last state seen, to tell Monitor once when detection is turned off
   const picker = o.subnetPicker ?? pickSubnets;
-  const log = o.log ?? (() => {});
+  const log = (m) => o.log?.(String(m).replace(/[\u0000-\u001f\u007f]+/g, ' ')); // one line each, whatever a device calls itself
   const now = o.now ?? Date.now;
   const scanEveryMs = o.scanEveryMs ?? 30 * 60 * 1000;
-  /** deviceKey → {ip, fails, kind: 'axeos'|'hammer'|'cgminer', vendor?} */
+  /**
+   * deviceKey → {ip, fails, kind: 'axeos'|'hammer'|'cgminer', vendor?, net, gone?}. net: the network key it was first
+   * read through (its own once seen). gone: another miner answers at its address now; not read until it is found again.
+   */
   const devices = new Map();
   /** deviceKey → {deviceKey, ip, vendor, state: 'unknown'|'api_off'|'login_only', reason}; rebuilt on each scan */
   let found = new Map();
@@ -86,9 +149,53 @@ export function createAgent(o) {
   let scanning = null; // while a scan runs: {startedAt, subnets, total, checked, found}, for the settings page's progress
   let netReport = null; // {containerOnly: true} while the last scan saw only Docker's own network; sent with every post
   let rescanWanted = false;
+  let scans = 0; // scans since this agent started: the first one is checked again after STARTUP_RECHECK_MS
   let scanCheckins = [];   // check-ins for parse failures seen during the last scan
   let sampleKeys = [];     // devices the user asked a sample for (from the last post's reply)
   const ipKey = (ip) => deviceKeyFor(o.secret, {}, ip);
+  /** The device key of whoever answers at ip, from the MAC on the network; null where that can't be seen. Off in tests unless injected. */
+  const macAt = o.neighborMac !== undefined ? o.neighborMac : injected ? null : neighborMac;
+  const netKey = (ip) => { const macAddr = macAt?.(ip); return macAddr ? deviceKeyFor(o.secret, { macAddr }, ip) : null; };
+  const once = new Set();
+  const logFirst = (k, m) => { if (!once.has(k) && once.size < 2000) { once.add(k); log(m); } };
+  /** A reply this agent can't handle is that device's problem only: the others are read as usual. */
+  const oddReply = (ip, e) => { logFirst(`odd|${ip}`, `device ${ip}: its reply could not be handled (${String(e?.message ?? e).slice(0, 100)}); skipped`); return null; };
+
+  /** Remember what a miner is read through: the first network key seen, or its own as soon as that shows. */
+  function pinNet(key, d) {
+    const n = netKey(d.ip);
+    if (n && (n === key || !d.net)) d.net = n;
+  }
+  /** Keep a miner that was read at r.ip. Whoever was there before is no longer read there: one miner per address. */
+  function place(r) {
+    const key = r.deviceKey;
+    const old = devices.get(key);
+    if (!old && devices.size >= MAX_DEVICES) { logFirst('full', `more than ${MAX_DEVICES} miners: the newest are not read`); return; }
+    const d = { ip: r.ip, fails: 0, kind: r[KIND], vendor: r[VENDOR], net: old?.net ?? null };
+    pinNet(key, d);
+    devices.set(key, d);
+    const before = [...devices].filter(([k, x]) => k !== key && x.ip === r.ip);
+    for (const [, x] of before) { x.gone = true; x.fails = Math.max(1, x.fails); }
+    // Those known longest stay (reported as not answering); a device that keeps changing its identity adds no more.
+    for (const [k] of before.slice(MAX_DISPLACED)) devices.delete(k);
+  }
+  /**
+   * Which of the devices a scan read as the same miner is it? The one whose own hardware address shows on the network;
+   * else the one at the address it is already read at; else, while that address still asks for its password, none; else
+   * the first.
+   */
+  function pickClaim(key, list, challenged) {
+    const cur = devices.get(key);
+    const proven = list.find((r) => netKey(r.ip) === key);
+    const known = cur && !cur.gone ? list.find((r) => r.ip === cur.ip) : null;
+    let pick = proven ?? known;
+    if (!pick && cur && !cur.gone && challenged.has(cur.ip)) {
+      const n = netKey(cur.ip);
+      if (!n || n === key || n === cur.net) pick = null; else pick = list[0];
+    } else if (!pick) pick = list[0];
+    for (const r of list) if (r !== pick) logFirst(`claim|${r.ip}`, `device ${r.ip}: says it is the miner at ${pick?.ip ?? cur.ip}; ignored`);
+    return pick;
+  }
   const axeosReading = (ip, data) => Object.assign(normalize(data, { ip, deviceKey: deviceKeyFor(o.secret, data, ip) }), { [KIND]: 'axeos' });
 
   async function readHammer(ip) {
@@ -163,8 +270,9 @@ export function createAgent(o) {
    * Scan one address: AxeOS → Hammer (if HTTP answered) → 4028 `version` → web fingerprint.
    * @returns {Promise<{reading?: object, found?: object, failure?: object}|null>}
    */
-  async function scanHost(ip) {
+  async function scanHost(ip, challenged) {
     const r = await probe(ip);
+    if (isPasswordChallenge(r)) challenged.add(ip);
     if (r?.status === 200 && looksLikeAxeOS(r.data)) return { reading: axeosReading(ip, r.data) };
     if (isPasswordChallenge(r)) { const x = scanLocked(ip); if (x) return x; }
     if (r) { const h = await readHammer(ip); if (h) return { reading: h }; }
@@ -210,10 +318,11 @@ export function createAgent(o) {
     scanning = { startedAt: now(), subnets, total: hosts.length, checked: 0, found: 0 };
     const progress = () => { try { o.onProgress?.(state()); } catch { /* the page is optional */ } };
     if (hosts.length) progress();
+    const challenged = new Set(); // addresses that ask for a password
     let results;
     try {
       results = (await mapLimit(hosts, SCAN_CONCURRENCY, async (ip) => {
-        const x = await scanHost(ip);
+        const x = await within(SCAN_HOST_MS, scanHost(ip, challenged)).catch((e) => oddReply(ip, e));
         scanning.checked++;
         if (x?.reading) { scanning.found++; progress(); }
         return x;
@@ -223,18 +332,19 @@ export function createAgent(o) {
     }
     const nextFound = new Map();
     scanCheckins = [];
-    let miners = 0;
+    const claims = new Map(); // deviceKey → the readings that say they are that miner
+    for (const x of results) if (x.reading) claims.set(x.reading.deviceKey, [...(claims.get(x.reading.deviceKey) ?? []), x.reading]);
+    const miners = claims.size;
+    const picked = [...claims].map(([key, list]) => pickClaim(key, list, challenged)).filter(Boolean); // all before any is moved
+    for (const r of picked) place(r);
     for (const x of results) {
-      if (x.reading) {
-        miners++;
-        devices.set(x.reading.deviceKey, { ip: x.reading.ip, fails: 0, kind: x.reading[KIND], vendor: x.reading[VENDOR] });
-      }
       if (x.found) nextFound.set(x.found.deviceKey, x.found);
       if (x.failure) scanCheckins.push(checkinFor({ parseFailed: true, ...x.failure }));
     }
     found = nextFound;
     lastScanAt = now();
     rescanWanted = false;
+    scans++;
     pendingScan = { at: lastScanAt, subnets, found: miners };
     lastScan = { at: lastScanAt, subnets, miners, notReadable: found.size };
     log(`scan ${subnets.join(',')}: ${hosts.length} addresses, ${miners} miners, ${found.size} found but not readable`);
@@ -244,7 +354,8 @@ export function createAgent(o) {
   async function poll() {
     const checkins = [];
     const out = await mapLimit([...devices.entries()], 8, async ([key, d]) => {
-      const r = await read(d.ip, d);
+      if (d.gone) { d.fails++; if (d.fails >= 2) rescanWanted = true; return { deviceKey: key, ip: d.ip, ok: false }; }
+      const r = await within(READ_MS, read(d.ip, d)).catch((e) => oddReply(d.ip, e));
       // It answers, but wants a password: same place, so no rescan; Monitor shows "password needed", not offline.
       if (r && r[AUTH]) { d.fails = 0; return { deviceKey: key, ip: d.ip, ok: false, auth: r[AUTH] }; }
       if (r && r[FAILED]) {
@@ -253,8 +364,11 @@ export function createAgent(o) {
         if (d.fails >= 2) rescanWanted = true;
         return { deviceKey: key, ip: d.ip, ok: false };
       }
-      if (r && r.deviceKey === key) { d.fails = 0; checkins.push(checkinFor(r)); return r; }
-      if (r) { devices.set(r.deviceKey, { ip: r.ip, fails: 0, kind: r[KIND], vendor: r[VENDOR] }); } // a different miner took this IP
+      if (r && r.deviceKey === key) { d.fails = 0; pinNet(key, d); checkins.push(checkinFor(r)); return r; }
+      if (r) { // a different miner took this IP: kept there, unless that miner is still read somewhere else
+        const cur = devices.get(r.deviceKey);
+        if (!cur || cur.gone || cur.fails > 0 || netKey(r.ip) === r.deviceKey) place(r);
+      }
       d.fails++;
       if (d.fails >= 2) rescanWanted = true; // maybe it got a new IP
       return { deviceKey: key, ip: d.ip, ok: false };
@@ -265,7 +379,7 @@ export function createAgent(o) {
   /** Raw replies of one device for a sample, scrubbed (asked for by the user on the dashboard). */
   async function collectSample(ip) {
     const cgminer = {};
-    for (const c of ALLOWED_COMMANDS) {
+    for (const c of SAMPLE_COMMANDS) {
       const r = cg ? await cg(ip, c) : { ok: false, error: 'off' };
       cgminer[c] = r.ok ? scrubSample(r.data) : r.raw ? scrubSample(r.raw) : { error: r.error };
     }
@@ -321,22 +435,28 @@ export function createAgent(o) {
     ? createRelay(o.relay, { fetchImpl, now, log, resolveAxeUi: () => resolveAxeDgb((m) => { const k = m.split(':')[0]; if (netLogged.get(k) !== m) { netLogged.set(k, m); log(m); } }) })
     : null;
 
-  async function post(readings, checkins, samples, netdiff = null, poolChecks = [], relayEntries = [], apps = null, proxies = []) {
+  async function post(readings, checkins, samples, netdiff = null, poolChecks = [], relayEntries = [], apps = null, proxies = [], nodes = [], home = null, appReports = []) {
     const body = { v: 1, agent: { version: AGENT_VERSION }, readings, found: [...found.values()], checkins };
     if (apps) body.poolApps = apps;
     if (proxies.length) body.proxies = proxies;
+    if (nodes.length) body.nodes = nodes; // 1.15+: node state and block results from the pool apps' own status pages
+    if (home) body.homeApps = home; // Nodes & Pools: the apps on this machine
     if (netReport) body.net = netReport;
     if (netdiff) body.netdiff = netdiff;
     if (poolChecks.length) body.poolChecks = poolChecks;
     if (relayEntries.length) body.relay = relayEntries;
     if (samples.length) body.samples = samples;
+    if (appReports.length) body.appReports = appReports; // asked for by the user on the dashboard
     if (pendingScan) body.scan = pendingScan;
+    body.control = { split: controlOn() }; // 1.16+: whether this agent may change a LuxOS miner's split when asked
+    const sentResults = splitResults.slice(0, 8);
+    if (sentResults.length) body.splitResults = sentResults;
     let res;
     try {
       res = await fetchImpl(`${o.url.replace(/\/$/, '')}/api/agent/ingest`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${o.token}` },
-        body: JSON.stringify(body),
+        body: fitBody(body),
         signal: AbortSignal.timeout(15000),
         redirect: 'error',
       });
@@ -353,20 +473,48 @@ export function createAgent(o) {
     const note = dropped.length ? `netdiff not accepted: ${dropped.join('; ').slice(0, 300)}` : '';
     if (note !== (netLogged.get('push') ?? '')) { netLogged.set('push', note); if (note) log(note); }
     if (relay) relay.setWants(j.relayWant); // what the server wants relayed next (allowlisted, configured sources only)
+    splitResults = splitResults.filter((x) => !sentResults.includes(x));
+    splitAsks = cleanSplitRequests(j.splitChanges);
     sampleKeys = Array.isArray(j.sampleRequests) ? j.sampleRequests.filter((k) => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k)).slice(0, 1) : []; // one per post; the server asks again for the rest
+    appReportAsks = Array.isArray(j.appReportRequests)
+      ? j.appReportRequests.filter((x) => x && typeof x.host === 'string' && x.host.length <= 253 && Number.isInteger(x.port) && x.port >= 1 && x.port <= 65535).slice(0, 1).map((x) => ({ host: x.host, port: x.port }))
+      : [];
     return { ok: true, scanRequested: !!j.scanRequested };
+  }
+
+  /**
+   * Monitor's reply may ask for a new hashrate split on a LuxOS miner (1.16; agent/luxsplit.mjs). Done only while
+   * "Miner control" is on here, and only on a LuxOS miner this agent read on its last round. The result goes out with
+   * the next post.
+   */
+  async function runSplits() {
+    const asks = splitAsks;
+    splitAsks = [];
+    const fmt = (l) => (Array.isArray(l) ? l.map((x) => x.quota).join('/') : '?');
+    for (const a of asks) {
+      const d = devices.get(a.deviceKey);
+      let r;
+      if (!controlOn()) r = { ok: false, error: 'control-off' };
+      else if (!d || d.vendor !== 'luxos' || d.fails > 0) r = { ok: false, error: 'not-read' };
+      else { try { r = await setSplit(d.ip, a.quotas, { read: cg, write: splitWrite }); } catch { r = { ok: false, error: 'failed' }; } }
+      splitResults.push({ id: a.id, ok: !!r.ok, error: r.ok ? null : String(r.error).slice(0, 24), before: r.before ?? null, after: r.after ?? null });
+      log(`miner ${d?.ip ?? '(unknown)'}: split ${r.ok ? `set to ${fmt(r.after)} (was ${fmt(r.before)})` : `not changed: ${r.error}${r.restored === false ? ', and its earlier split could not be confirmed' : ''}`}, asked on Monitor`);
+    }
+    return asks.length;
   }
 
   /** One cycle: scan when due (or asked for), read all known miners, collect asked-for samples, post. */
   async function cycle({ forceScan = false } = {}) {
     const t = now();
-    const due = lastScanAt === 0 || t - lastScanAt >= scanEveryMs || forceScan || (rescanWanted && t - lastScanAt >= RESCAN_MIN_MS);
+    const recheck = scans === 1 && t - lastScanAt >= STARTUP_RECHECK_MS;
+    const due = lastScanAt === 0 || t - lastScanAt >= scanEveryMs || forceScan || recheck || (rescanWanted && t - lastScanAt >= RESCAN_MIN_MS);
+    if (recheck && !forceScan) log('scan again, 2 minutes after the start: miners still starting up then are found now');
     if (due) await scan();
     const { readings, checkins } = await poll();
     const samples = [];
     for (const key of sampleKeys) {
       const ip = found.get(key)?.ip ?? devices.get(key)?.ip;
-      if (ip) samples.push({ deviceKey: key, payload: await collectSample(ip) });
+      if (ip) { try { samples.push({ deviceKey: key, payload: await collectSample(ip) }); } catch (e) { oddReply(ip, e); } }
     }
     sampleKeys = [];
     let poolChecks = [];
@@ -377,23 +525,38 @@ export function createAgent(o) {
     if (poolApps) {
       const on = !!detectPools();
       if (!on) {
-        if (detectWasOn !== false) { apps = { off: true }; poolApps.reset(); log('pool app detection: off'); }
+        if (detectWasOn !== false) { apps = { off: true }; poolApps.reset(); homeApps?.reset(); appReporter?.reset(); log('pool app detection: off'); }
       } else {
         if (detectWasOn === false) log('pool app detection: on');
         try { apps = await poolApps.detect(readings); } catch (e) { log(`pool app detection: ${e?.message || e}`); }
+        // The whole list, also when it is empty; left out while it isn't known (Monitor then keeps what it has).
+        if (apps && appReporter) { try { const u = await appReporter.unknowns(readings, apps); if (u) apps.unknown = u; } catch (e) { log(`unrecognized apps: ${e?.message || e}`); } }
       }
       detectWasOn = on;
     }
     let proxies = [];
     if (poolApps && detectWasOn && typeof poolApps.proxies === 'function') { try { proxies = await poolApps.proxies(); } catch (e) { log(`proxy status: ${e?.message || e}`); } }
-    const res = await post(readings, [...scanCheckins, ...checkins], samples, await readNetDiff(), poolChecks, relayEntries, apps, proxies);
+    let nodes = [];
+    if (poolApps && detectWasOn && typeof poolApps.nodes === 'function') { try { nodes = await poolApps.nodes(); } catch (e) { log(`node state: ${e?.message || e}`); } }
+    // Runs beside the cycle (a syncing node answers slowly): this post carries the newest finished round.
+    let home = null;
+    if (homeApps && poolApps) { if (detectWasOn) { void homeApps.tick(); home = homeApps.latest(); } else if (apps?.off) home = { off: true }; }
+    // A report on an unrecognized pool app, only when the user asked for it on the dashboard and detection is on.
+    const appReports = [];
+    const asks = appReportAsks;
+    appReportAsks = [];
+    if (appReporter && poolApps && detectWasOn) {
+      for (const a of asks) { try { const r = await appReporter.collect(a.host, a.port); if (r) appReports.push(r); } catch (e) { log(`app report: ${e?.message || e}`); } }
+    }
+    const res = await post(readings, [...scanCheckins, ...checkins].slice(0, MAX_CHECKINS), samples, await readNetDiff(), poolChecks, relayEntries, apps, proxies, nodes, home, appReports);
     if (!res.ok && apps && !apps.off) poolApps.reset(); // not delivered: detect again next cycle
     if (!res.ok && apps?.off) detectWasOn = null; // tell Monitor again next time
-    return { ...res, scanned: due, readings: readings.length };
+    const again = res.ok && splitAsks.length ? (await runSplits()) > 0 : false; // true: post again soon, with the results
+    return { ...res, scanned: due, readings: readings.length, again };
   }
 
   /** A summary for the settings page; no token, no addresses of miners. */
-  const state = () => ({ lastScan, scanning: scanning ? { ...scanning } : null, containerOnly: !!netReport, miners: devices.size, detectPools: poolApps ? !!detectPools() : false });
+  const state = () => ({ lastScan, scanning: scanning ? { ...scanning } : null, containerOnly: !!netReport, miners: devices.size, detectPools: poolApps ? !!detectPools() : false, minerControl: controlOn() });
 
   return { scan, poll, post, cycle, state, devices, found: () => found };
 }

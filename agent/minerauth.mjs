@@ -1,9 +1,9 @@
 // Miners that ask for a password. AxeOS 2.16 can be set to need one before it answers at all ("Require auth for read").
 // The agent reports such a miner as "password needed" and never logs in to it.
 //
-// Agents 1.14.0 to 1.14.2 could keep a miner's password and send it with their reads. It went to the IP address the
-// miner was last read at, so after a change of address it could reach another device. Since 1.14.3 the agent takes,
-// keeps and sends no miner passwords, and deletes the ones an earlier version saved.
+// Agents 1.14.0 to 1.14.2, and early builds of 1.15.0, could keep a miner's password and send it with their
+// reads. It went to the IP address the miner was last read at, so after a change of address it could reach another
+// device. Since 1.14.3 the agent takes, keeps and sends no miner passwords, and deletes the ones saved before.
 import fs from 'node:fs';
 import path from 'node:path';
 

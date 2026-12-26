@@ -36,7 +36,7 @@ export const TITLE_MAX = 80;
  * @param {string|null|undefined} body
  */
 export function pageTitle(body) {
-  const m = /<title[^>]*>([\s\S]{0,2000}?)<\/title>/i.exec(String(body ?? '').slice(0, 64 * 1024));
+  const m = /<title[^>]{0,200}>([\s\S]{0,2000}?)<\/title>/i.exec(String(body ?? '').slice(0, 64 * 1024));
   if (!m) return null;
   const ent = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
   const t = m[1].replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, k) => ent[k]).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();

@@ -3,20 +3,24 @@
 Finds the miners on your home network, reads their status once a minute and sends it to your
 Splash Monitor dashboard. It only connects out; you don't open any ports.
 
-**Read-only.** It only sends HTTP GETs to a fixed list of status paths and nine read commands on the
-miner API (port 4028: version, summary, stats, estats, pools, devs, devdetails, temps, fans). It never
+**Read-only, unless you turn on Miner control (off by default, see below).** It only sends HTTP GETs to a fixed list of status paths and ten read commands on the
+miner API (port 4028: version, summary, stats, estats, pools, devs, devdetails, temps, fans, and groups on LuxOS). It never
 changes settings, never restarts or updates anything and never logs in to a miner. An AxeOS miner (2.16+) can
 be set to need a password before it answers: the agent then reports it as "password needed" and can't read it
-until you turn that setting off on the miner. Versions 1.14.0 to 1.14.2 could keep a miner's password and use it;
-since 1.14.3 the agent keeps and sends none, and deletes `miner-passwords.json` from its state folder when it starts.
+until you turn that setting off on the miner. Versions 1.14.0 to 1.14.2, and early builds of 1.15.0,
+could keep a miner's password and use it; since 1.14.3 the agent keeps and sends none, and deletes
+`miner-passwords.json` from its state folder when it starts.
 
 **What it sends.** Your miners' readings (hashrate, temperatures, fans, errors, pool settings) and
-their local IP addresses, to your account only. MAC addresses are turned into an anonymous ID with a
+their local IP addresses, to your account only. The pool settings include every pool the miner lists with its share
+counts and, on LuxOS, its pool groups (1.16+). What it sends about pool apps and nodes is under "Pool app detection" below. MAC addresses are turned into an anonymous ID with a
 secret kept on this computer (`data/agent/secret`). Wi-Fi names and serial numbers are never sent.
 For devices it finds but can't read: their local IP address, a brand guess, which of ports 80 and 4028 answered and
 the title of their web page (at most 80 characters); nothing else from the page.
 For each miner it reads, an anonymous check-in (model, firmware, how it was read, whether the values
 made sense) helps build the public list of supported miners.
+When two devices say they are the same miner, the agent tells them apart by the MAC address its own system has noted for
+each address (Linux's `/proc/net/arp`). That stays on your computer: it is not sent or logged.
 
 ## Run
 
@@ -74,7 +78,7 @@ recognises the app there with read-only GETs of a fixed list, at most every 30 m
 | 3334 | `/api/info` | Public Pool |
 | 2019 | `/api/info` | Public Pool (Umbrel app) |
 | 7152 | `/stats.json` | DATUM gateway |
-| 3000 | `/api/about` | AxeDGB (its `Server` header) |
+| 3000 | `/api/about` | AxeDGB, or the ckpool-type BCH app (told apart by the `Server` header; the BCH app since 1.16) |
 | 34256 | `/status` | Splash Proxy 0.2+ (its own status page) |
 
 When the pool address is the machine the agent runs on, the same paths are also tried on `127.0.0.1`. No redirects,
@@ -83,6 +87,60 @@ only `{host, port, type, version, role}` per pool address (the host and port are
 and for Splash Proxy also `upstream: {host, port}`, the pool it forwards to, as its status page states it.
 Turn it off with `AGENT_DETECT_POOLS=off`, or with the switch on the settings page (Umbrel app); Monitor then deletes
 what it detected.
+
+### Node state (1.16+)
+
+For a DATUM gateway (Rabid's build), AxeDGB or the ckpool-type BCH app found above, the agent reads the app's own
+status page again every cycle to see whether the node behind it is answering, so Monitor can warn you before a found
+block is lost:
+
+| App | Pages read (GET) |
+|---|---|
+| DATUM gateway | `:7152/stats.json` |
+| AxeDGB | `:3000/api/node`, `:3000/api/blocks?algo=sha256`, `:3000/api/blocks?algo=scrypt` |
+| BCH app | `:3000/api/node`, `:3000/api/blocks` |
+
+No login, no connection to the node itself, no RPC. Monitor gets, per app: whether the node answers, whether it is
+syncing, its block height and header height, its peer count, and for the blocks the app says it found: hash, height,
+time, worker name (DATUM) and what happened to the block (accepted or not, with the app's short reason). No payout
+address, no miner IP, nothing else of the page.
+
+AxeDGB and the BCH app publish their page only on Umbrel's own Docker network. When a miner points at one of their
+stratum ports on the machine the agent runs on (or the agent is the Umbrel app, which sits on that network), the
+agent looks for the page there: one GET of `/api/about` on port 3000 of the addresses of `10.21.0.x`, matched by the
+`Server` header, at most every 30 minutes. An agent on another computer never looks there.
+
+The same switch turns this off (`AGENT_DETECT_POOLS=off`).
+
+### Nodes & Pools (1.16+)
+
+The agent also looks for the pool apps and nodes above on the machine it runs on, whether or not a miner points at them,
+so a node you just installed shows on the dashboard while it syncs. It never looks at another computer. Every 5 minutes it
+checks this machine's own address and, on an Umbrel, ports 3000 and 80 of the addresses of `10.21.0.x` (a TCP connect;
+nothing is sent), then reads the page of what answers: the pages listed above, and on port 80 the title of the page only
+(DATUM for xBTC). The apps it found are read again every cycle.
+
+Monitor gets this machine's home-network address and, per app: type, version, and from the page about its node whether it
+answers, whether it is syncing and how far, block and header height, peers, pruned or full, and size on disk. No login, no
+RPC, no Docker access, no payout address, no worker name. The same switch turns it off.
+
+### Pool apps the agent doesn't know (1.16+)
+
+When a miner mines to a pool port on your home network and none of the apps above answers there, the agent tells Monitor
+the port and a signature of the app: a hash of which status pages it has, its server software's name and the field names
+on them. To find those pages it tries a fixed list of web ports and paths on that address (and, when the pool runs on the
+agent's own Umbrel and shows no page there, on `10.21.0.x`), read-only, at most once a day. Only when you press Continue
+on the dashboard does it build a report of those pages, and you review it before it is sent. Texts, passwords, keys, logins,
+wallet addresses, worker names, IP addresses and host names are removed first (`agent/appreport.mjs`).
+
+The same switch turns this off (`AGENT_DETECT_POOLS=off`).
+
+## Miner control (1.16+, off unless you turn it on)
+
+The one change the agent can make to a miner: how a LuxOS miner shares its hashrate between the pool groups it already has.
+Turn it on with the switch on the settings page, or `AGENT_MINER_CONTROL=on`. Then, when you ask for a new split on your
+dashboard, the agent sends LuxOS `groupquota` with two whole numbers per group (`agent/luxwrite.mjs`), reads the result back
+from the miner and reports it. Off, nothing is ever changed.
 
 ## LAN relay for a server off your network (optional, 1.9+, operator only)
 
@@ -114,4 +172,10 @@ token in a browser: it saves it as `AGENT_TOKEN_FILE` (mode 600, never shown aga
 doing from `AGENT_STATE_DIR/status.json` (last report, network scanned, miners read, refused token, agent stopped).
 Run it next to the agent with the same `AGENT_STATE_DIR` and `AGENT_TOKEN_FILE`, behind something that requires a
 login (on Umbrel: the app gateway with the Umbrel login). It doesn't talk to miners or to Monitor. Posts need the
-page's own form token and a same-origin `Origin`. See [the Umbrel app store repo](https://github.com/SplashPool-US/splashpool-umbrel-store).
+page's own form token and a same-origin `Origin`.
+
+The page has no login of its own. With `UI_GATEWAY` set (the Umbrel app sets it to its gateway container's name) it
+answers only Umbrel's app gateway, not other apps on the same Docker network, and asks for the app password Umbrel shows
+(`UI_PASSWORD`): an app on the host's own network can't be told from the gateway by its address. Without it, it answers only under an IP
+address or a home-network name (`umbrel.local`, `.lan`, `.ts.net`, `.onion`, ...); list any other name in
+`UI_ALLOWED_HOSTS`. Outside our container image it listens on `127.0.0.1` unless `UI_HOST` says otherwise. See [the Umbrel app store repo](https://github.com/SplashPool-US/splashpool-umbrel-store).

@@ -65,21 +65,23 @@ export function readStatus(dir) {
 }
 
 /**
- * User settings from the settings page (settings.json in the state folder). Today only detectPools (pool app
+ * User settings from the settings page (settings.json in the state folder). detectPools (pool app
  * detection, agent/poolapps.mjs): on unless set to false here or AGENT_DETECT_POOLS=off in the environment
- * (the environment wins; the page then says so).
+ * (the environment wins; the page then says so). minerControl (1.16, agent/luxsplit.mjs): OFF unless set to true
+ * here or AGENT_MINER_CONTROL=on.
  */
 export function readSettings(dir) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
-    return { detectPools: j?.detectPools !== false };
+    return { detectPools: j?.detectPools !== false, minerControl: j?.minerControl === true };
   } catch {
-    return { detectPools: true };
+    return { detectPools: true, minerControl: false };
   }
 }
 
 export function saveSettings(dir, settings) {
-  writeAtomic(path.join(dir, 'settings.json'), JSON.stringify({ detectPools: settings.detectPools !== false }));
+  const next = { ...readSettings(dir), ...settings }; // one switch at a time: the other keeps its value
+  writeAtomic(path.join(dir, 'settings.json'), JSON.stringify({ detectPools: next.detectPools !== false, minerControl: next.minerControl === true }));
 }
 
 /** AGENT_DETECT_POOLS: 'off' (or false/0/no) turns detection off, 'on' turns it on; anything else: not set. */
@@ -94,4 +96,10 @@ export function envDetectPools(v) {
 export function detectPoolsOn(dir, envValue) {
   const e = envDetectPools(envValue);
   return e ?? readSettings(dir).detectPools;
+}
+
+/** Whether "Miner control" is on (1.16): the environment (AGENT_MINER_CONTROL=on/off) if set, else the settings page. Off by default. */
+export function minerControlOn(dir, envValue) {
+  const e = envDetectPools(envValue);
+  return e ?? readSettings(dir).minerControl;
 }

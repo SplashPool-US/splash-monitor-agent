@@ -16,9 +16,11 @@ export const READING_FIELDS = [
   'lastShareAt', // ms epoch of the last accepted share, CGMiner API only (AxeOS and Hammer don't report it)
   'networkDiff', // the coin's network difficulty, as the miner sees it (AxeOS)
   'blockHeight', // current block height, as the miner sees it (AxeOS)
+  // Task 119 (CGMiner API): every pool with its own counters, and the pool groups a LuxOS miner splits its work over.
+  'poolList', 'poolGroups',
 ];
 /** Fields a reading may lack (older agents). */
-export const OPTIONAL_FIELDS = ['pools', 'protocol', 'bestDiff', 'bestSessionDiff', 'lastShareAt', 'networkDiff', 'blockHeight'];
+export const OPTIONAL_FIELDS = ['pools', 'protocol', 'bestDiff', 'bestSessionDiff', 'lastShareAt', 'networkDiff', 'blockHeight', 'poolList', 'poolGroups'];
 /** Upper bound for any difficulty value (share or network); far above anything real. */
 export const MAX_DIFF = 1e30;
 
@@ -30,7 +32,7 @@ const SUFFIX = { k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, e: 1e18 };
 export function parseDiff(v) {
   let n = null;
   if (typeof v === 'number') n = v;
-  else if (typeof v === 'string') {
+  else if (typeof v === 'string' && v.length <= 64) { // longer is no number, and slow to match
     const m = /^\s*(\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*([kmgtpe])?\s*$/i.exec(v);
     if (m) n = Number(m[1]) * (m[2] ? SUFFIX[m[2].toLowerCase()] : 1);
   }
@@ -47,8 +49,8 @@ export function looksLikeAxeOS(d) {
 
 /** Scrypt ASICs report hashRate in MH/s; SHA256 AxeOS reports GH/s. */
 export function algoOf(d) {
-  const asic = String(d.ASICModel || '');
-  const model = String(d.minerModel || '');
+  const asic = typeof d.ASICModel === 'string' ? d.ASICModel : '';
+  const model = typeof d.minerModel === 'string' ? d.minerModel : '';
   return /^LTC/i.test(asic) || /^LG/i.test(model) ? 'scrypt' : 'sha256';
 }
 
@@ -72,7 +74,7 @@ export function normalize(d, { ip, deviceKey }) {
   const fallbackSame = backup.host != null && backup.host === primary.host && backup.port === primary.port && backup.user === primary.user;
   const fans = ['fanrpm', 'fan2rpm'].filter((k) => num(d[k]) != null).map((k) => num(d[k]));
   const temp = num(d.temp);
-  const proto = (v) => (/^s?v?2$/i.test(String(v ?? '').trim()) ? 'sv2' : 'sv1');
+  const proto = (v) => (/^s?v?2$/i.test(typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '') ? 'sv2' : 'sv1');
   const key = (v) => (typeof v === 'string' && AUTHORITY_KEY_RE.test(v.trim()) ? v.trim() : null);
   const pools = [
     { slot: 'primary', ...primary, proto: proto(d.stratumProtocol), key: key(d.stratumV2AuthorityPubkey) },

@@ -12,10 +12,32 @@ const HOST_RE = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
 
 const cleanHost = (h) => String(h ?? '').trim().toLowerCase().replace(/^stratum\+(tcp|ssl|tls):\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
 
-/** The pools worth checking: each fallback (distinct host:port, not the miner's primary), then the primary of each miner on its fallback now. */
-export function fallbackTargets(readings) {
-  const out = new Map();
+/**
+ * One entry per pool group (task 119): the reading itself, whose two slots are its first group's, and for a miner that
+ * splits its work, one per other group: that group's first pool and its fallback (the pool in use, else the second).
+ */
+export function perGroup(readings) {
+  const out = [];
   for (const r of Array.isArray(readings) ? readings : []) {
+    out.push(r);
+    const list = Array.isArray(r?.poolList) ? r.poolList : [];
+    const shown = list.find((p) => p.inUse && p.host === r.stratumHost && p.port === r.stratumPort)?.group ?? list[0]?.group;
+    for (const g of new Set(list.map((p) => p.group))) {
+      if (g == null || g === shown) continue;
+      const ps = list.filter((p) => p.group === g);
+      const at = Math.max(0, ps.findIndex((p) => p.inUse));
+      const [a, b] = [ps[0], at > 0 ? ps[at] : ps[1]];
+      out.push({ fallback: at > 0, pools: [{ slot: 'primary', host: a.host, port: a.port }, ...(b ? [{ slot: 'fallback', host: b.host, port: b.port }] : [])] });
+    }
+  }
+  return out;
+}
+
+/** The pools worth checking: each fallback (distinct host:port, not the miner's primary), then the primary of each miner on its fallback now. */
+export function fallbackTargets(all) {
+  const readings = perGroup(all);
+  const out = new Map();
+  for (const r of readings) {
     const pools = Array.isArray(r?.pools) ? r.pools : [];
     const p = pools.find((x) => x?.slot === 'primary');
     const f = pools.find((x) => x?.slot === 'fallback');
@@ -26,7 +48,7 @@ export function fallbackTargets(readings) {
     out.set(`${host}:${port}`, { host, port });
   }
   // On its fallback now: is the primary back? (After the fallbacks, so a full list still checks every fallback.)
-  for (const r of Array.isArray(readings) ? readings : []) {
+  for (const r of readings) {
     if (r?.fallback !== true || r?.fallbackSame === true) continue;
     const p = (Array.isArray(r.pools) ? r.pools : []).find((x) => x?.slot === 'primary');
     if (!p) continue;

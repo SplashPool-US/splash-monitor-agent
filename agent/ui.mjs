@@ -1,10 +1,19 @@
 // Settings page for the agent: paste the agent token in a browser instead of editing a file, and see
 // whether the agent is reporting. Used by the Umbrel app (behind Umbrel's login), runs next to the agent
 // and shares its state folder. Never shows the token, never talks to miners. No dependencies.
-// Env: UI_PORT (8080), UI_HOST (0.0.0.0), AGENT_STATE_DIR (/data), AGENT_TOKEN_FILE (<state dir>/token),
+// The page has no login of its own, so it answers only:
+//   - on Umbrel (UI_GATEWAY set): Umbrel's app gateway, which asks for the Umbrel login first. Not the other apps on the
+//     same Docker network (gatewayCheck). An app on the host's own network looks the same as the gateway (Dec 26, 2026:
+//     tested on umbrelOS 2.1.1), so the page also asks for the app password that Umbrel shows its owner (UI_PASSWORD);
+//   - elsewhere: under a home-network name or address (hostAllowed), so a website can't reach it through the browser of
+//     someone at home (DNS rebinding). Outside our container it listens on this machine only unless UI_HOST says else.
+// Env: UI_PORT (8080), UI_HOST (0.0.0.0 in our container, else 127.0.0.1), UI_GATEWAY (Umbrel: the name of the app's
+// gateway container), UI_PASSWORD (Umbrel: the app password; needed with UI_GATEWAY), UI_ALLOWED_HOSTS (more names the page may be opened under, comma-separated), AGENT_STATE_DIR (/data), AGENT_TOKEN_FILE (<state dir>/token),
 // AGENT_URL (the Monitor, for links), AGENT_TOKEN (if set, the token comes from the environment instead),
 // AGENT_DETECT_POOLS (if set, pool app detection is fixed by the environment; else the switch on this page decides).
 import http from 'node:http';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -32,6 +41,9 @@ const MESSAGES = {
   env: ['bad', 'The token is set in the environment (AGENT_TOKEN), so it can’t be changed here.'],
   detect_on: ['ok', 'Pool app detection is on. The agent checks within a minute.'],
   detect_off: ['ok', 'Pool app detection is off. Monitor deletes what it detected at the agent’s next report.'],
+  control_on: ['ok', 'Miner control is on. You can now change a LuxOS miner’s hashrate split from your Monitor dashboard.'],
+  control_off: ['ok', 'Miner control is off. The agent only reads your miners.'],
+  control_env: ['bad', 'Miner control is set in the environment (AGENT_MINER_CONTROL), so it can’t be changed here.'],
   detect_env: ['bad', 'Pool app detection is set in the environment (AGENT_DETECT_POOLS), so it can’t be changed here.'],
 };
 
@@ -153,8 +165,48 @@ button.link{background:none;color:var(--bad);padding:0;margin:0;font-weight:500}
 .bigbutton{display:inline-block;padding:13px 28px;border-radius:10px;background:var(--acc);color:#fff;font-size:18px;font-weight:700;text-decoration:none}
 .bigbutton:hover,.bigbutton:focus-visible{filter:brightness(1.1)}`;
 
+const plainIp = (a) => String(a ?? '').replace(/^::ffff:/i, '');
+const LOOPBACK = ['127.0.0.1', '::1']; // this container or machine itself (the healthcheck)
+
+/** The default gateway in /proc/net/route's text, or null. */
+export function defaultGateway(text) {
+  for (const l of String(text ?? '').split('\n').slice(1)) {
+    const f = l.trim().split(/\s+/);
+    if (f[1] === '00000000' && /^[0-9A-F]{8}$/i.test(f[2] ?? '') && f[2] !== '00000000' && (parseInt(f[3], 16) & 3) === 3) return f[2].match(/../g).reverse().map((h) => parseInt(h, 16)).join('.');
+  }
+  return null;
+}
+
 /**
- * @param {{stateDir: string, tokenFile?: string, monitorUrl?: string, envToken?: string, envDetect?: string, now?: () => number}} o
+ * Is this address Umbrel's app gateway? Newer umbrelOS: the gateway is umbrelOS itself, which reaches the container from
+ * the app network's own gateway address. Older: a container next to this one, by its name. Looked up again after 10 s.
+ */
+export function gatewayCheck(name, { lookup = async (h) => (await dns.lookup(h, { all: true })).map((x) => x.address),
+  readRoute = () => fs.readFileSync('/proc/net/route', 'utf8'), now = Date.now } = {}) {
+  let known = []; let at = -Infinity;
+  return async (addr) => {
+    if (now() - at >= 10_000) {
+      const list = [];
+      try { const g = defaultGateway(readRoute()); if (g) list.push(g); } catch { /* not Linux */ }
+      try { list.push(...await lookup(name)); } catch { /* no such container: newer umbrelOS */ }
+      known = list.map(plainIp); at = now();
+    }
+    return known.includes(plainIp(addr));
+  };
+}
+
+/** A name only a home network (or its owner's own VPN or Tor address) uses, or an IP address. extra: more names. */
+export function hostAllowed(header, extra = []) {
+  const h = String(header ?? '').trim().toLowerCase().replace(/:\d{1,5}$/, '').replace(/^\[(.*)\]$/, '$1').replace(/\.$/, '');
+  if (!h) return false;
+  return net.isIP(h) !== 0 || /^[a-z0-9_-]+$/.test(h) || /\.(local|localhost|localdomain|lan|home|internal|home\.arpa|onion|ts\.net)$/.test(h) || extra.includes(h);
+}
+
+/**
+ * @param {{stateDir: string, tokenFile?: string, monitorUrl?: string, envToken?: string, envDetect?: string, now?: () => number,
+ *   gateway?: ((addr: string) => Promise<boolean>)|null, password?: string|null, allowedHosts?: string[], log?: (m: string) => void}} o
+ *   gateway: gatewayCheck, on Umbrel. password: asked by the browser itself (HTTP Basic, any user name): kept per address
+ *   and port, while a cookie would also go to every other app on the same Umbrel. allowedHosts: for hostAllowed, elsewhere.
  * @returns {http.Server}
  */
 export function createUiServer(o) {
@@ -164,6 +216,7 @@ export function createUiServer(o) {
   const csrf = crypto.randomBytes(32).toString('hex'); // per process; a form from before a restart is refused
   const envSet = () => !!(o.envToken || '').trim();
   const envDetect = () => envDetectPools(o.envDetect);
+  const envControl = () => envDetectPools(o.envControl);
 
   /**
    * Where the agent is, for the page and /state.json. phase: 'none' (no token), 'down' (not running), 'waiting' (token
@@ -284,7 +337,7 @@ export function createUiServer(o) {
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Splash Monitor Agent</title><style>${CSS}</style><script src="/ui.js" defer></script></head><body data-phase="${c.phase}"><main>
 <h1>💧 Splash Monitor Agent</h1>
-<p class="muted">Finds the miners on your home network, reads them once a minute and reports to <a href="${monitor}/dashboard" target="_blank" rel="noreferrer">your Monitor dashboard</a>. Read-only: it never logs in to a miner or changes anything on it.</p>
+<p class="muted">Finds the miners on your home network, reads them once a minute and reports to <a href="${monitor}/dashboard" target="_blank" rel="noreferrer">your Monitor dashboard</a>. Read-only unless you turn on Miner control below: it never logs in to a miner or changes anything on it.</p>
 ${msg}
 ${statusBlock(c, state)}
 ${containerWarn}
@@ -292,6 +345,7 @@ ${rows.length ? `<div class="card">${rows.map(([k, v]) => `<div class="row"><spa
 <h2>Agent token</h2>
 ${tokenSection}
 ${detectSection()}
+${controlSection()}
 </main></body></html>`;
   }
 
@@ -308,6 +362,22 @@ it, and tells Monitor only what it is, its version and its role, with the local 
 <input type="hidden" name="detectPools" value="${on ? 'off' : 'on'}">
 <button type="submit"${on ? ' class="link"' : ''}>${on ? 'Turn pool app detection off' : 'Turn pool app detection on'}</button></form>`;
     return `<h2>Pool app detection</h2><div class="card"><div class="row"><span class="muted">Status</span><span>${on ? 'On' : 'Off'}</span></div>${what}${control}</div>`;
+  }
+
+  /** Miner control switch (1.16, agent/luxsplit.mjs): off unless turned on here. */
+  function controlSection() {
+    const fixed = envControl();
+    const on = fixed ?? readSettings(o.stateDir).minerControl;
+    const what = `<p class="muted">Off unless you turn it on. When it is on, you can change how a LuxOS miner shares its hashrate between its
+pool groups (for example 80% to one pool and 20% to another) from your Monitor dashboard. That is the only thing the agent can change: it can’t add
+or change a pool, a payout address, power or anything else, and it only works on miners running LuxOS. Each change is checked on the miner
+afterwards and listed on your dashboard, with an undo.</p>`;
+    const control = fixed != null
+      ? `<p class="muted">Set in the environment (<span class="mono">AGENT_MINER_CONTROL</span>). Change it there.</p>`
+      : `<form method="post" action="/settings"><input type="hidden" name="csrf" value="${csrf}">
+<input type="hidden" name="minerControl" value="${on ? 'off' : 'on'}">
+<button type="submit"${on ? ' class="link"' : ''}>${on ? 'Turn miner control off' : 'Turn miner control on'}</button></form>`;
+    return `<h2>Miner control</h2><div class="card"><div class="row"><span class="muted">Status</span><span>${on ? 'On' : 'Off'}</span></div>${what}${control}</div>`;
   }
 
   const headers = (type) => ({
@@ -339,8 +409,44 @@ it, and tells Monitor only what it is, its version and its role, with the local 
     return host === req.headers.host || (!!fwd && host === fwd);
   }
 
+  const refused = new Set();
+  /** Why this request isn't answered, or null. */
+  async function refusal(req) {
+    const from = plainIp(req.socket.remoteAddress);
+    if (o.gateway) {
+      if (LOOPBACK.includes(from) || await o.gateway(from)) return null;
+      if (refused.size < 50 && !refused.has(from)) { refused.add(from); o.log?.(`settings page: refused ${from}, which is not Umbrel's app gateway`); }
+      return 'This page opens only from your Umbrel, after its login.';
+    }
+    if (hostAllowed(req.headers.host, o.allowedHosts)) return null;
+    return 'This page opens only at your home network\'s own address. To use another name for it, set UI_ALLOWED_HOSTS.';
+  }
+
+  const digest = (s) => crypto.createHash('sha256').update(s).digest();
+  /** Did the browser send the page's password? True where none is set. */
+  function passwordOk(req) {
+    if (!o.password) return true;
+    const m = /^Basic ([A-Za-z0-9+/=]{1,1000})$/i.exec(req.headers.authorization || '');
+    const given = m ? Buffer.from(m[1], 'base64').toString('utf8') : '';
+    return given.includes(':') && crypto.timingSafeEqual(digest(given.slice(given.indexOf(':') + 1)), digest(o.password));
+  }
+  const ASK = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Splash Monitor Agent</title><style>${CSS}</style></head><body><main>
+<h1>This page needs its password</h1><p>It is the password Umbrel shows for this app: when you open it, or under <b>Default credentials</b> in the app&#39;s settings on your Umbrel. Any user name works.</p><p><a href="/">Try again</a></p></main></body></html>`;
+
   return http.createServer((req, res) => {
-    const u = new URL(req.url || '/', 'http://x');
+    refusal(req).then((why) => {
+      if (why) return send(res, 403, 'text/plain; charset=utf-8', why);
+      if (req.url === '/healthz') return send(res, 200, 'text/plain', 'ok');
+      if (o.gateway && !o.password) return send(res, 503, 'text/plain; charset=utf-8', 'Umbrel gave this page no password, so it stays closed. Restart the app from your Umbrel.');
+      if (!passwordOk(req)) { res.setHeader('www-authenticate', 'Basic realm="Splash Monitor Agent", charset="UTF-8"'); return send(res, 401, 'text/html; charset=utf-8', ASK); }
+      return answer(req, res);
+    })
+      .catch(() => { if (!res.headersSent) send(res, 500, 'text/plain', 'error'); else res.destroy(); });
+  });
+
+  function answer(req, res) {
+    let u;
+    try { u = new URL(req.url || '/', 'http://x'); } catch { return send(res, 400, 'text/plain', 'bad request'); }
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (u.pathname === '/') return send(res, 200, 'text/html; charset=utf-8', view(u.searchParams.get('m')));
       if (u.pathname === '/ui.js') return send(res, 200, 'text/javascript; charset=utf-8', SCRIPT);
@@ -348,7 +454,6 @@ it, and tells Monitor only what it is, its version and its role, with the local 
         const c = current();
         return send(res, 200, 'application/json', JSON.stringify({ phase: c.phase, stuck: c.stuck, scanning: c.scanning, miners: c.st?.miners ?? null }));
       }
-      if (u.pathname === '/healthz') return send(res, 200, 'text/plain', 'ok');
       return send(res, 404, 'text/plain', 'not found');
     }
     if (req.method !== 'POST' || !['/token', '/token/remove', '/settings'].includes(u.pathname)) return send(res, 404, 'text/plain', 'not found');
@@ -364,6 +469,13 @@ it, and tells Monitor only what it is, its version and its role, with the local 
       const want = Buffer.from(csrf);
       if (!sameOrigin(req) || given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
         return send(res, 403, 'text/plain', 'This page expired. Go back, reload it and try again.');
+      }
+      if (u.pathname === '/settings' && f.has('minerControl')) {
+        if (envControl() != null) return redirect(res, 'control_env');
+        const v = String(f.get('minerControl') || '');
+        if (v !== 'on' && v !== 'off') return redirect(res, '');
+        try { saveSettings(o.stateDir, { minerControl: v === 'on' }); } catch { return send(res, 500, 'text/plain', 'Could not save the setting: the data folder is not writable.'); }
+        return redirect(res, v === 'on' ? 'control_on' : 'control_off');
       }
       if (u.pathname === '/settings') {
         if (envDetect() != null) return redirect(res, 'detect_env');
@@ -383,15 +495,18 @@ it, and tells Monitor only what it is, its version and its role, with the local 
         return send(res, 500, 'text/plain', 'Could not save the token: the data folder is not writable.');
       }
     });
-  });
+  }
 }
 
 // Run directly: node agent/ui.mjs
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const stateDir = process.env.AGENT_STATE_DIR || '/data';
   const port = Number(process.env.UI_PORT || 8080);
-  const host = process.env.UI_HOST || '0.0.0.0';
-  const server = createUiServer({ stateDir, tokenFile: process.env.AGENT_TOKEN_FILE || '', monitorUrl: process.env.AGENT_URL, envToken: process.env.AGENT_TOKEN, envDetect: process.env.AGENT_DETECT_POOLS });
-  server.listen(port, host, () => console.log(`${new Date().toISOString()} agent settings page on http://${host}:${port}`));
+  const host = process.env.UI_HOST || (process.env.SPLASH_AGENT_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1');
+  const gatewayName = (process.env.UI_GATEWAY || '').trim();
+  const allowedHosts = (process.env.UI_ALLOWED_HOSTS || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+  const server = createUiServer({ stateDir, tokenFile: process.env.AGENT_TOKEN_FILE || '', monitorUrl: process.env.AGENT_URL, envToken: process.env.AGENT_TOKEN, envDetect: process.env.AGENT_DETECT_POOLS, envControl: process.env.AGENT_MINER_CONTROL,
+    gateway: gatewayName ? gatewayCheck(gatewayName) : null, password: process.env.UI_PASSWORD || null, allowedHosts, log: (m) => console.log(`${new Date().toISOString()} ${m}`) });
+  server.listen(port, host, () => console.log(`${new Date().toISOString()} agent settings page on http://${host}:${port}${gatewayName ? ', for Umbrel\'s app gateway only' : ''}`));
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { server.close(); process.exit(0); });
 }

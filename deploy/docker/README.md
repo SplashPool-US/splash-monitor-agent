@@ -1,8 +1,9 @@
 # Splash Monitor agent in Docker
 
 The agent reads the miners on your home network and reports to
-[Splash Monitor](https://monitor.splashpool.us). It is **read-only**: it never logs in to a miner,
-never changes settings, never restarts or updates anything. Details: [agent/README.md](../../agent/README.md).
+[Splash Monitor](https://monitor.splashpool.us). It is **read-only** unless you turn on
+Miner control (`AGENT_MINER_CONTROL=on`, off by default: it lets you change a LuxOS miner's hashrate split from your
+dashboard). It never logs in to a miner and never restarts or updates anything. Details: [agent/README.md](../../agent/README.md).
 
 Image: `ghcr.io/splashpool-us/splash-monitor-agent` (linux/amd64, linux/arm64, linux/arm/v7).
 Versions up to 1.9.0 were first published as `ghcr.io/bryceeshelman-beep/splash-monitor-agent`. Those tags stay
@@ -51,7 +52,7 @@ docker volume create splash-monitor-agent
 docker run -d --name splash-monitor-agent --restart unless-stopped \
   --network host --env-file agent.env \
   -v splash-monitor-agent:/data --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/splashpool-us/splash-monitor-agent:1.14.3
+  ghcr.io/splashpool-us/splash-monitor-agent:1.16.0
 ```
 
 ## Why host networking (`network_mode: host` / `--network host`)

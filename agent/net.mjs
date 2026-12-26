@@ -120,6 +120,20 @@ export function scanSetting(env, pick = pickSubnets) {
   }
 }
 
+/**
+ * The MAC address that answers at an IPv4 address on this machine's own network, from Linux's neighbour table
+ * (/proc/net/arp), else null: another system, a container on Docker's bridge, an address behind a router, or no answer
+ * yet. Read right after a request, so the entry is the device that answered. Never sent or logged.
+ */
+export function neighborMac(ip, arpText = safeRead('/proc/net/arp')) {
+  for (const line of String(arpText ?? '').split('\n').slice(1)) {
+    const [addr, , flags, mac] = line.trim().split(/\s+/);
+    if (addr !== ip) continue;
+    if ((Number(flags) & 2) && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac ?? '') && !/^(00:){5}00$/.test(mac)) return mac.toLowerCase();
+  }
+  return null;
+}
+
 /** The default-route interface on Linux (/proc/net/route), else null. */
 export function defaultRouteIface(routeText = safeRead('/proc/net/route')) {
   if (!routeText) return null;
@@ -221,14 +235,23 @@ export async function getGoldshellStatus(ip, opts = {}) {
   return algoname ? { ...r.data, algoname } : r.data;
 }
 
+/** The longest any one request to a miner may take in all: timeoutMs only limits the silence between two bytes. */
+export const TOTAL_MS = 6000;
+/** p, or fallback when it takes longer than ms. */
+export function within(ms, p, fallback = null) {
+  let t;
+  return Promise.race([p, new Promise((r) => { t = setTimeout(() => r(fallback), ms); })]).finally(() => clearTimeout(t));
+}
+
 /** The one HTTP request function: GET only, allowlisted paths only, private IPv4 only. */
-function httpGet(ip, reqPath, { timeoutMs = 1500, _port = 80, _allowLoopback = false, maxBytes = MAX_BODY_BYTES, keepPartial = false } = {}) {
+function httpGet(ip, reqPath, { timeoutMs = 1500, totalMs = TOTAL_MS, _port = 80, _allowLoopback = false, maxBytes = MAX_BODY_BYTES, keepPartial = false } = {}) {
   if (!READ_PATHS.includes(reqPath) && reqPath !== FINGERPRINT_PATH) return Promise.resolve(null);
   const loopbackOk = _allowLoopback && ip === '127.0.0.1';
   if (!isPrivateIPv4(ip) && !loopbackOk) return Promise.resolve(null);
   return new Promise((resolve) => {
     let done = false;
-    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    let total = null;
+    const finish = (v) => { if (!done) { done = true; clearTimeout(total); resolve(v); } };
     const req = http.request({
       host: ip,
       port: _port,
@@ -256,6 +279,7 @@ function httpGet(ip, reqPath, { timeoutMs = 1500, _port = 80, _allowLoopback = f
       res.on('end', () => finish({ status: 200, headers, body: Buffer.concat(chunks).toString('utf8') }));
       res.on('error', () => finish(null));
     });
+    total = setTimeout(() => { req.destroy(); finish(null); }, totalMs);
     req.on('timeout', () => { req.destroy(); finish(null); });
     req.on('error', () => finish(null));
     req.end();

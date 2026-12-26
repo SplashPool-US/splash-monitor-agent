@@ -2,10 +2,11 @@
 
 The local agent for [Splash Monitor](https://monitor.splashpool.us): it finds the miners on your home network,
 reads them once a minute and reports to your Monitor account. Read-only toward miners: fixed HTTP GETs of status
-pages and nine read-only CGMiner API commands on port 4028. It never logs in to a miner, never asks for miner
-passwords and never changes a setting. Plain Node.js, no dependencies.
+pages and ten read-only CGMiner API commands on port 4028. It never logs in to a miner and never asks for miner
+passwords. It changes nothing on a miner unless you turn on Miner control (off by default): then only how a LuxOS
+miner splits its hashrate between its pools. Plain Node.js, no dependencies.
 
-Version 1.14.3. This repository is the agent's source, published from Splash Monitor's main (private)
+Version 1.16.0. This repository is the agent's source, published from Splash Monitor's main (private)
 repository; issues and pull requests are welcome, changes are applied there and synced here.
 
 ## Install

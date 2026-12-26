@@ -52,21 +52,23 @@ export const PROJECT = {
     const d = obj(j); const node = obj(d.node); const rabid = obj(d.rabid);
     return pick({
       status: str(d.status, 100), version: str(d.version, 64),
-      node: pick({ synced: bool(node.synced), blocks: num(node.blocks), headers: num(node.headers), difficulty: num(node.difficulty) }),
+      node: pick({ synced: bool(node.synced), blocks: num(node.blocks), headers: num(node.headers), difficulty: num(node.difficulty),
+        reachable: bool(node.reachable), syncing: bool(node.syncing) }), // 1.15+: reachable and syncing are kept
       job: pick({ difficulty: num(obj(d.job).difficulty), height: num(obj(d.job).height) }),
-      network: pick({ difficulty: num(obj(d.network).difficulty), height: num(obj(d.network).height) }),
+      network: pick({ difficulty: num(obj(d.network).difficulty), height: num(obj(d.network).height), peers: num(obj(d.network).peers) }),
       rabid: pick({ payee: str(rabid.payee, 100), mode_selected: str(rabid.mode_selected, 20) }),
       clients: arr(d.clients, 200).filter((c) => c && typeof c === 'object').map((c) => pick({ username: str(c.username, 64), hashrate_ths: num(c.hashrate_ths),
         last_accepted_seconds: num(c.last_accepted_seconds), accepted_count: num(c.accepted_count), rejected_count: num(c.rejected_count), remote: str(c.remote, 64) })),
       miner_info: { blocks: arr(obj(d.miner_info).blocks, 200).filter((b) => b && typeof b === 'object')
-        .map((b) => pick({ hash: str(b.hash, 64), height: num(b.height), at: num(b.at), worker: str(b.worker, 64) })) },
+        .map((b) => pick({ hash: str(b.hash, 64), height: num(b.height), at: num(b.at), worker: str(b.worker, 64),
+          accepted: bool(b.accepted), reason: str(b.reason, 80), via_pool: bool(b.via_pool), confirmations: num(b.confirmations) })) }, // 1.15+: what happened to the block
     });
   },
   '/api/about': () => ({}),
   '/api/pool/miners': (j) => ({ miners: arr(obj(j).miners, 500).filter((m) => m && typeof m === 'object')
     .map((m) => pick({ miner: str(m.miner, 100), worker: str(m.worker, 128), hashrate_hs_live_10m: numOrStr(m.hashrate_hs_live_10m), hashrate_hs: numOrStr(m.hashrate_hs), lastShare: numOrStr(m.lastShare) })) }),
   '/api/blocks': (j) => ({ events: arr(obj(j).events, 200).filter((e) => e && typeof e === 'object')
-    .map((e) => pick({ hash: str(e.hash, 64), height: numOrStr(e.height), t: numOrStr(e.t), algo: str(e.algo, 10), explorer_block: str(e.explorer_block, 300) })) }),
+    .map((e) => pick({ hash: str(e.hash, 64), height: numOrStr(e.height), t: numOrStr(e.t), algo: str(e.algo, 10), explorer_block: str(e.explorer_block, 300), status: num(e.status) })) }), // 1.15+: the app's block status
   '/api/pools': (j) => ({ pools: arr(obj(j).pools, 50).filter((p) => p && typeof p === 'object').map((p) => pick({ id: str(p.id, 64) })) }),
   'miners/': (j) => {
     const w = obj(obj(obj(j).performance).workers);

@@ -16,8 +16,22 @@
 //   - It applies at once, no reboot; the share counters start again from 0 (not a restart: uptime keeps counting).
 //   - Writes need the miner's password whenever one is set (reads only when "Require auth for read" is on).
 // Firmware without `pools` (2.15 and older): the top-level fields, with stratumPassword only if it is being changed.
+//
+// Coming in a later ESP-Miner build (task 081; the maintainer's answer on bitaxeorg/ESP-Miner#2187, Dec 17 2026; a
+// breaking API change with no API version, so it can only be told apart by trying or by firmware version):
+//   - A PATCH with the old top-level stratum fields answers 400 instead of a silent 200. Sending them at all means the
+//     settings read had no `pools` array (poolsApi below), so a 400 then means the read was stale or the firmware
+//     changed under us (an update between the read and the write). That is reported by name (LEGACY_REFUSED), and
+//     after one fresh read that does show `pools`, the write is tried once more in the pools format and read back.
+//   - The `pools` PATCH becomes merge-capable: fields left out keep their saved values. The whole object is still
+//     sent, which gives the same result on rc0 (left-out fields reset) and on the merge build, so nothing changes here.
+//   - Feature detection (is `pools` in /api/system/info) stays the only check: it covers both builds, and the
+//     firmware's version string has no rule a tool could rely on (release candidates, forks, "Unified" builds).
 
 export const MASKED = '*****';
+/** The named failure when the miner refuses the old top-level fields (the coming ESP-Miner build answers 400). */
+export const LEGACY_REFUSED = 'legacy-refused';
+const LEGACY_REFUSED_WHY = "this miner's firmware wants the new pools format (it refused the old pool fields)";
 const SLOTS = { primary: 0, fallback: 1 };
 const LEGACY = {
   primary: { url: 'stratumURL', port: 'stratumPort', user: 'stratumUser', password: 'stratumPassword' },
@@ -72,13 +86,35 @@ export function verifyPoolChange(plan, infoAfter) {
 /**
  * Plan, send, read back, confirm. patch(body) → {status}; read() → the miner's /api/system/info (after the change).
  * Never reports success on the PATCH's answer alone: 2.16 answers 200 to fields it ignores.
- * @returns {Promise<{ok: true, api} | {ok: false, api?, why: string}>}
+ * A 400 to a legacy-format write: one fresh read; if it shows `pools`, one retry in the pools format (retried: true);
+ * otherwise the named failure (code LEGACY_REFUSED). Never more than two PATCHes.
+ * @returns {Promise<{ok: true, api, retried?: true} | {ok: false, api?, code?: string, why: string, retried?: true}>}
  */
 export async function applyPoolChange(info, change, { patch, read }) {
   let plan;
   try { plan = planPoolChange(info, change); } catch (e) { return { ok: false, why: e.message }; }
   const res = await patch(plan.body);
+  if (plan.api === 'legacy' && res?.status === 400) {
+    const fresh = await read();
+    if (!fresh || poolsApi(fresh) !== 'pools') {
+      return { ok: false, api: 'legacy', code: LEGACY_REFUSED, why: `${LEGACY_REFUSED_WHY}, but its settings read shows no pools list, so nothing was retried` };
+    }
+    const r = await sendAndConfirm(fresh, change, { patch, read });
+    if (r.ok) return { ...r, retried: true };
+    return { ...r, code: LEGACY_REFUSED, why: `${LEGACY_REFUSED_WHY}; the one retry in the pools format failed too: ${r.why}`, retried: true };
+  }
+  return confirm(plan, res, read);
+}
+
+async function sendAndConfirm(info, change, { patch, read }) {
+  let plan;
+  try { plan = planPoolChange(info, change); } catch (e) { return { ok: false, why: e.message }; }
+  return confirm(plan, await patch(plan.body), read);
+}
+
+async function confirm(plan, res, read) {
   if (!res || res.status === 401) return { ok: false, api: plan.api, why: res ? 'the miner asks for its password' : 'no answer' };
+  if (res.status === 400) return { ok: false, api: plan.api, why: 'the miner refused the pool settings (HTTP 400)' };
   if (res.status !== 200) return { ok: false, api: plan.api, why: `HTTP ${res.status}` };
   const after = await read();
   if (!after) return { ok: false, api: plan.api, why: 'no answer when read back' };

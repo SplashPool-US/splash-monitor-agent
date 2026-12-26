@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { createAgent, AGENT_VERSION } from './agent.mjs';
 import { ALLOWED_COMMANDS } from './cgminer.mjs';
 import { RPC_METHODS } from './netsource.mjs';
-import { loadToken, writeStatus, detectPoolsOn, envDetectPools, tokenId } from './statefile.mjs';
+import { loadToken, writeStatus, detectPoolsOn, envDetectPools, minerControlOn, tokenId } from './statefile.mjs';
 import { scanSetting } from './net.mjs';
 import { deleteSavedPasswords } from './minerauth.mjs';
 
@@ -74,6 +74,7 @@ const newAgent = (token) => createAgent({
   subnets: scan.configured,
   scanEveryMs: Math.max(5, Number(process.env.AGENT_SCAN_MINUTES || 30)) * 60 * 1000,
   detectPools: () => detectPoolsOn(stateDir, env.AGENT_DETECT_POOLS),
+  control: () => minerControlOn(stateDir, env.AGENT_MINER_CONTROL),
   // Scan progress for the settings page: at most one status write every 2 s (spares SD cards).
   onProgress: (st) => { const t = Date.now(); if (t - lastProgressAt >= PROGRESS_EVERY_MS) { lastProgressAt = t; status(st); } },
   log,
@@ -82,6 +83,7 @@ const newAgent = (token) => createAgent({
 log(`agent ${AGENT_VERSION} start: every ${pollMs / 1000}s, read-only (HTTP GET of fixed paths; CGMiner API port 4028: ${ALLOWED_COMMANDS.join(', ')}; fallback pools: TCP connect only, nothing sent)`);
 log(scan.line);
 log(`pool app detection: ${detectPoolsOn(stateDir, env.AGENT_DETECT_POOLS) ? 'on' : 'off'}${envDetectPools(env.AGENT_DETECT_POOLS) != null ? ' (AGENT_DETECT_POOLS)' : ''} (GET of fixed status pages on home-network pool hosts your miners use; only type, version and role are sent)`);
+log(`miner control: ${minerControlOn(stateDir, env.AGENT_MINER_CONTROL) ? 'ON (a LuxOS miner’s hashrate split can be changed from your Monitor dashboard; nothing else)' : 'off (the agent only reads miners)'}${envDetectPools(env.AGENT_MINER_CONTROL) != null ? ' (AGENT_MINER_CONTROL)' : ''}`);
 if (relayOn.length) log(`LAN relay for the server: ${relayOn.join(', ')} (GET of fixed paths, only the fields the server reads)`);
 if (netdiffOn.length) log(`network difficulty from: ${netdiffOn.join(', ')} (node RPC: ${RPC_METHODS.join(', ')}, loopback only)`);
 let agent = null;
@@ -121,6 +123,16 @@ async function tick() {
       lastPost = { at: Date.now(), ok: !!r.ok, status: r.status ?? null, error: r.error ?? null };
       if (r.ok) { beat(); connectedAt ??= lastPost.at; }
       status();
+      if (r.ok && r.again && !stopping) {
+        // It changed a miner's split for Monitor: report the result now instead of in a minute.
+        await new Promise((res) => setTimeout(res, MIN_INTERVAL_MS + 500));
+        if (!stopping) {
+          const r3 = await agent.cycle();
+          lastPost = { at: Date.now(), ok: !!r3.ok, status: r3.status ?? null, error: r3.error ?? null };
+          if (r3.ok) beat();
+          status();
+        }
+      }
       if (r.ok && r.scanRequested && !r.scanned) {
         // The dashboard asked for a scan: do it now and post again (respecting the server's minimum interval).
         await new Promise((res) => setTimeout(res, MIN_INTERVAL_MS + 500));

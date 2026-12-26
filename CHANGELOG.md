@@ -3,6 +3,30 @@
 What's new in the Splash Monitor agent. Newest first. Also at https://monitor.splashpool.us/changelog. Versions up to 1.9.0 were shared with Monitor.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.16.0] - 2026-12-26
+
+On Umbrel, the settings page now asks for a password, which Umbrel shows when you open the app. Also: checks the node behind your own pool app, follows LuxOS miners that split their work, and lists the nodes and pool apps on its own machine. Miner control, off by default, changes a LuxOS miner's split from your dashboard.
+
+### Added
+- **Pool apps Monitor doesn't recognise:** when a miner mines to an app on your home network that the agent doesn't know, it tells Monitor so, with a signature of the app's page layout (no values, nothing of yours). Only when you ask on the dashboard does it build a report of the app's status pages for you to review there: read-only, a fixed list of pages, no login, never the mining port. The report keeps field names and numbers; passwords, keys, logins, wallet addresses, worker names, IP addresses, host names and free text are removed before it leaves your network. A report is built only for a pool port your own miners use, and looking at an app never holds up your miners' readings. Follows the pool app detection switch.
+- **Nodes & Pools:** the agent also looks for nodes and pool apps on the machine it runs on, used by a miner or not, and reports whether they run and how far their node has synced. Read-only: it reads their status pages, with no login. Follows the pool app detection switch.
+- **LuxOS pool groups:** the agent also asks a LuxOS miner for its pool groups (one more read-only command, `groups`, sent to LuxOS only) and sends each pool with its group, quota, status and share counters, at most 12 pools per miner.
+- **Miner control (off unless you turn it on):** a new switch on the agent's settings page. With it on, the agent can change how a LuxOS miner shares its hashrate between the pool groups it already has, when you ask for it on your Monitor dashboard. That is the only change the agent can make to a miner: one LuxOS command (`groupquota`) with two whole numbers, sent only to a LuxOS miner it reads. Each change is read back from the miner and reported.
+- **FracAttack:** the Fractal Bitcoin app is recognised by its own status page, like AxeDGB and the BCH app, and its node is checked each minute. Pool apps are also looked for when only a miner's second pool group points at them.
+- **Your node, checked every minute:** for a DATUM gateway, AxeDGB or the ckpool-type BCH app on your network, the agent reads the app's own status page each cycle and sends whether the node behind it is answering, its block height and its number of peers. Monitor shows it as a "Your node" line on the pool group and alerts you when the node stops answering or falls behind. Read only: the agent never changes anything on your pool app or node, and the setting that turns pool app reads off turns this off too.
+- **What happened to a found block:** the agent sends what your own gateway or pool app says about each block you found (accepted, rejected with the reason, or orphaned), so a lost block is marked with its real cause.
+- **Pool app detection:** the ckpool-type BCH solo app is now recognised.
+
+### Security
+- Security improvements.
+
+### Fixed
+- **LuxOS last share:** LuxOS tells how long ago the last share was; the agent now turns that into a time, so Monitor shows when the miner last found a share.
+- **LuxOS fallback:** a pool of another pool group is no longer taken for the miner's fallback, and "Dead" on a fallback that isn't in use is no longer read as a pool that is down.
+
+### Changed
+- After it starts (for example after a power cut), the agent scans your network a second time 2 minutes after its first scan. Miners still starting up at the first scan are read from then on, instead of 30 minutes later at the next scan.
+
 ## [1.14.3] - 2026-12-25
 
 Security fix: the agent no longer keeps or sends miner passwords. In 1.14.0 and 1.14.2, a saved miner password could reach another device on your network after the miner changed its address. If you entered a miner's password on the dashboard, update the agent, then change that password on the miner.
@@ -278,6 +302,7 @@ The first version: Monitor watches your Splash Pool workers and emails you when 
 - Offline, low-hashrate and back-online email alerts.
 - A dashboard with a button to send yourself a test email.
 
+[1.16.0]: https://monitor.splashpool.us/changelog#agent-v1.16.0
 [1.14.3]: https://monitor.splashpool.us/changelog#agent-v1.14.3
 [1.14.2]: https://monitor.splashpool.us/changelog#agent-v1.14.2
 [1.14.0]: https://monitor.splashpool.us/changelog#agent-v1.14.0

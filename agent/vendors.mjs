@@ -15,7 +15,7 @@ export const VENDORS = Object.freeze({
   braiins: { name: 'Braiins OS', commands: ['version', 'summary', 'devs', 'pools', 'devdetails', 'temps', 'fans'], verified: false },
   avalon: { name: 'Avalon', commands: ['version', 'summary', 'estats', 'devs', 'pools'], verified: false },
   whatsminer: { name: 'Whatsminer', commands: ['version', 'summary', 'devs', 'pools', 'devdetails'], verified: false },
-  luxos: { name: 'LuxOS', commands: ['version', 'summary', 'stats', 'pools', 'temps', 'fans'], verified: false },
+  luxos: { name: 'LuxOS', commands: ['version', 'summary', 'stats', 'pools', 'groups', 'temps', 'fans'], verified: true }, // a real S19 XP (2026-12)
   vnish: { name: 'Vnish', commands: ['version', 'summary', 'stats', 'pools'], verified: false },
 });
 
@@ -36,7 +36,7 @@ export function identifyVendor(versionReply) {
 // ---- helpers ----
 const num = (v) => {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-  if (typeof v === 'string' && /^\s*-?\d+(\.\d+)?(e[+-]?\d+)?\s*%?\s*$/i.test(v)) return Number(v.replace('%', ''));
+  if (typeof v === 'string' && v.length <= 64 && /^\s*-?\d+(\.\d+)?(e[+-]?\d+)?\s*%?\s*$/i.test(v)) return Number(v.replace('%', ''));
   return null;
 };
 const pos = (v) => (num(v) != null && num(v) >= 0 ? num(v) : null);
@@ -51,7 +51,8 @@ const cleanModel = (m) => (m ? m.split(' (')[0].trim() : null);
 export function parseAvalonMM(s) {
   const out = {};
   if (typeof s !== 'string') return out;
-  for (const m of s.matchAll(/(\w+)\[([^\]]*)\]/g)) out[m[1]] = m[2].trim();
+  for (const m of s.slice(0, 16 * 1024).matchAll(/(\w{1,64})\[([^\]]*)\]/g)) // a real one is about 2 KB
+    out[m[1]] = m[2].trim();
   return out;
 }
 const lastNum = (s) => { const p = String(s ?? '').trim().split(/\s+/).map(num).filter((x) => x != null); return p.length ? p[p.length - 1] : null; };
@@ -64,8 +65,14 @@ export const ACTIVE_SHARE_MS = 5 * 60 * 1000;
  * one is active. Active: the pool the miner's own per-pool counters show shares going to now (a fresh "Last Share
  * Time"), over its "Stratum Active" flag: Goldshell cgminer can keep flagging pool 1 while every share goes to the
  * fallback (2026-12-11). Without fresh per-pool shares: the flagged pool, then the first alive one.
+ *
+ * LuxOS (task 119; checked on a real S19 XP, task 117) can split its work over pool groups, each with its own quota and
+ * one pool in use at the same time. A fallback is another pool of the SAME group, so the two slots are one group's: the
+ * first group with a pool in use. A pool of another group is a second destination, never "the fallback". Its "Stratum
+ * Active" flag is per group and is trusted as it stands; its last share is text, the time since the share.
+ * list: every pool (at most MAX_POOLS); groups: the pool groups, or null when the miner has none to tell.
  */
-export function poolsOf(reply, now = Date.now()) {
+export function poolsOf(reply, now = Date.now(), { luxos = false, groups: groupsReply = null } = {}) {
   const list = arr(reply, 'POOLS').map((p) => ({ ...p, prio: num(p.Priority) ?? num(p.POOL) ?? 0 })).sort((a, b) => a.prio - b.prio);
   const parsed = list.map((p) => {
     const url = String(p.URL ?? '');
@@ -82,9 +89,15 @@ export function poolsOf(reply, now = Date.now()) {
       active: p['Stratum Active'] === true || p['Stratum Active'] === 'true' || p['Stratum Active'] === 'True',
       alive: p.Status === 'Alive',
       best: parseDiff(p['Best Share']),
-      lastShareAt: lastShareMs(num(p['Last Share Time']), now),
+      lastShareAt: luxos ? sinceShareMs(p['Last Share Time'], now, pos(p.Accepted)) : lastShareMs(num(p['Last Share Time']), now),
+      id: pos(p.PoolId) ?? pos(p.POOL),
+      group: luxos ? pos(p.GROUP) ?? 0 : null,
+      quota: luxos ? pos(p.Quota) : null,
+      status: str(p.Status, 16),
+      acc: pos(p.Accepted), rej: pos(p.Rejected), accDiff: pos(p['Difficulty Accepted']),
     };
   }).filter((p) => p.host);
+  if (luxos) return luxosPools(parsed, groupsReply);
   const fresh = parsed.map((p, i) => ({ i, at: p.lastShareAt })).filter((x) => x.at != null && now - x.at <= ACTIVE_SHARE_MS).sort((a, b) => b.at - a.at);
   const flagged = parsed.findIndex((p) => p.active);
   const flaggedFresh = flagged >= 0 && fresh.some((x) => x.i === flagged);
@@ -98,7 +111,42 @@ export function poolsOf(reply, now = Date.now()) {
     active: a,
     best: parsed.reduce((b, p) => (p.best != null && (b == null || p.best > b) ? p.best : b), null),
     fallback: activeIdx > 0,
-    fallbackSame: !!(p0 && p1 && p0.host === p1.host && p0.port === p1.port && p0.user === p1.user),
+    fallbackSame: samePools(p0, p1),
+    list: parsed.slice(0, MAX_POOLS).map((p, i) => listed(p, i === activeIdx)),
+    groups: null,
+  };
+}
+
+/** The most pools (and groups) of one miner that are sent. */
+export const MAX_POOLS = 12;
+const samePools = (a, b) => !!(a && b && a.host === b.host && a.port === b.port && a.user === b.user);
+/** One pool as sent in poolList. The counters are the miner's own and can drop (a changed pool list, a restart). */
+const listed = (p, inUse) => ({ id: p.id, group: p.group, host: p.host, port: p.port, proto: p.proto, user: p.user, status: p.status, inUse,
+  acc: p.acc, rej: p.rej, accDiff: p.accDiff, best: p.best, lastShareAt: p.lastShareAt });
+
+/** poolsOf for LuxOS: pools by group (parsed is in priority order). */
+function luxosPools(parsed, groupsReply) {
+  const by = new Map();
+  for (const p of parsed) { if (!by.has(p.group)) by.set(p.group, []); by.get(p.group).push(p); }
+  const inUse = new Map([...by].map(([g, ps]) => [g, ps.find((p) => p.active) ?? null]));
+  // The group shown as the miner's pool: the first one mining, else (nothing connected) the first one.
+  const shown = [...by.keys()].find((g) => inUse.get(g)) ?? [...by.keys()][0];
+  const mine = by.get(shown) ?? [];
+  const cur = inUse.get(shown) ?? null;
+  const at = cur ? mine.indexOf(cur) : 0;
+  const p0 = mine[0]; const p1 = at > 0 ? mine[at] : mine[1];
+  const slot = (p, name) => ({ slot: name, host: p.host, port: p.port, proto: p.proto, user: p.user, key: p.key,
+    // "Dead" on a fallback that isn't in use can just mean "not connected": its health is unknown, so nothing is said.
+    ...(name === 'fallback' && p !== cur && !p.alive ? {} : { alive: p.alive }), active: p === (cur ?? p0), lastShareAt: p.lastShareAt });
+  const names = new Map(arr(groupsReply, 'GROUPS').map((g) => [pos(g.GROUP), { name: str(g.Name, 64), quota: pos(g.Quota) }]));
+  return {
+    pools: [p0 && slot(p0, 'primary'), p1 && slot(p1, 'fallback')].filter(Boolean),
+    active: cur ?? p0 ?? null,
+    best: maxOf(parsed.map((p) => p.best)),
+    fallback: at > 0,
+    fallbackSame: samePools(p0, p1),
+    list: parsed.slice(0, MAX_POOLS).map((p) => listed(p, inUse.get(p.group) === p)),
+    groups: [...by].slice(0, MAX_POOLS).map(([id, ps]) => ({ id, name: names.get(id)?.name ?? null, quota: names.get(id)?.quota ?? ps[0].quota })),
   };
 }
 
@@ -118,6 +166,17 @@ export function lastShareMs(sec, now) {
   if (sec == null || sec <= 0) return null;
   const ms = sec * 1000;
   return ms >= now - LAST_SHARE_MAX_AGE_MS && ms <= now + 5 * 60 * 1000 ? ms : null;
+}
+
+/**
+ * LuxOS sends POOLS "Last Share Time" as text: the time since the share, "00:00:07" (hours can pass 24; a day count in
+ * front is read too). → ms epoch, or null: no accepted share yet, another format, or too long ago.
+ */
+export function sinceShareMs(v, now, accepted = null) {
+  const m = typeof v === 'string' ? /^\s*(?:(\d{1,4})\s*d(?:ays?)?[ ,]*)?(\d{1,5}):([0-5]\d):([0-5]\d)\s*$/i.exec(v) : null;
+  if (!m || accepted === 0) return null;
+  const ago = ((Number(m[1] ?? 0) * 24 + Number(m[2])) * 3600 + Number(m[3]) * 60 + Number(m[4])) * 1000;
+  return ago <= LAST_SHARE_MAX_AGE_MS ? now - ago : null;
 }
 
 /**
@@ -161,7 +220,7 @@ export function antminerAlgo(model) {
  * Map the replies of one miner into a reading. Throws if the essentials (a hashrate) are
  * missing, so the caller can report a parse failure.
  * @param {string} vendor one of VENDORS
- * @param {{version?: object|null, summary?: object|null, stats?: object|null, estats?: object|null, pools?: object|null, devs?: object|null, devdetails?: object|null, temps?: object|null, fans?: object|null, mcbStatus?: object|null}} replies
+ * @param {{version?: object|null, summary?: object|null, stats?: object|null, estats?: object|null, pools?: object|null, devs?: object|null, devdetails?: object|null, temps?: object|null, fans?: object|null, groups?: object|null, mcbStatus?: object|null}} replies
  * @param {{ip: string, deviceKey: string, now?: number}} where now: for the last-share sanity check
  */
 export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.now() }) {
@@ -170,7 +229,7 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.no
   const summary = arr(replies.summary, 'SUMMARY')[0] ?? null;
   const stats = arr(replies.stats, 'STATS');
   const devs = arr(replies.devs, 'DEVS');
-  const pl = poolsOf(replies.pools, now);
+  const pl = poolsOf(replies.pools, now, { luxos: vendor === 'luxos', groups: replies.groups });
   const details = arr(replies.devdetails, 'DEVDETAILS');
   const temps = arr(replies.temps, 'TEMPS');
   const fanList = arr(replies.fans, 'FANS').map((f) => pos(f.RPM)).filter((f) => f != null && f > 0);
@@ -288,10 +347,13 @@ export function normalizeCgminer(vendor, replies, { ip, deviceKey, now = Date.no
     resetReason: null,
     blockFound: summary ? pos(summary['Found Blocks']) : null,
     pools: pl.pools,
+    poolList: pl.list,
+    ...(pl.groups?.length ? { poolGroups: pl.groups } : {}),
     protocol: `cgminer:${vendor}`,
     bestDiff: null, // CGMiner's Best Share is since its start, not all-time
     bestSessionDiff: (summary ? parseDiff(summary['Best Share']) : null) ?? pl.best,
-    lastShareAt: a ? a.lastShareAt : null,
+    // The newest on any pool in use (a LuxOS miner can have one per group); else the pool in use.
+    lastShareAt: maxOf(pl.list.filter((p) => p.inUse).map((p) => p.lastShareAt)) ?? (a ? a.lastShareAt : null),
     networkDiff: null,
     blockHeight: null,
   };
